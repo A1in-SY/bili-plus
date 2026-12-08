@@ -1,0 +1,60 @@
+{
+  "manifest_version": 3,
+  "name": "Bili Plus",
+  "version": "0.1.0",
+  "description": "B站网页端增强",
+  "minimum_chrome_version": "111",
+  "permissions": ["storage", "scripting", "declarativeNetRequestWithHostAccess"],
+  "host_permissions": [
+    "https://www.bilibili.com/*",
+    "https://api.bilibili.com/*",
+    "https://*.hdslb.com/*",
+    "https://grpc.biliapi.net/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Bili Plus 设置",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/16.png",
+      "32": "icons/32.png"
+    }
+  },
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.bilibili.com/video/*", "https://www.bilibili.com/list/*"],
+      "js": ["subtitle.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://message.bilibili.com/*"],
+      "js": ["im.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://www.bilibili.com/video/*"],
+      "js": ["share.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://t.bilibili.com/*", "https://space.bilibili.com/*"],
+      "js": ["dynamic-page.js"],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://t.bilibili.com/*", "https://space.bilibili.com/*"],
+      "js": ["dynamic.js"],
+      "css": ["dynamic.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}

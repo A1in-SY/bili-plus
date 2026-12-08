@@ -1,0 +1,140 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Bili IM Plus fixture</title>
+<style>
+  body { font: 16px sans-serif; margin: 24px; display: flex; gap: 20px; align-items: flex-start; }
+  .sessions { width: 180px; border: 1px solid #ddd; border-radius: 6px; overflow: hidden; flex-shrink: 0; }
+  ._SessionItem_fixture_1 { padding: 10px 12px; cursor: pointer; border-bottom: 1px solid #eee; }
+  ._SessionItem_fixture_1:last-child { border-bottom: 0; }
+  ._SessionItemIsActive_fixture_2 { background: #e8f6fd; font-weight: 600; }
+  .chat { flex: 1; min-width: 0; }
+  .msg { width: 360px; min-height: 40px; margin: 8px; padding: 12px; border: 1px solid #ddd; }
+  .composer { width: 420px; margin-top: 32px; padding: 12px; border: 1px solid #ddd; }
+  .toolbar { display: flex; gap: 12px; margin-bottom: 8px; }
+  ._MessageSendBox__ToolBtn_fixture_1 { width: 24px; height: 24px; cursor: pointer; display: flex; align-items: center; justify-content: center; border: 1px solid #ccc; border-radius: 4px; }
+  .sic-BDC-image_line::before { content: '图'; font-style: normal; font-size: 12px; }
+  .textarea { box-sizing: border-box; width: 100%; height: 120px; }
+  .brt-root { height: 100%; position: relative; }
+  .brt-placeholder { position: absolute; top: 0; left: 8px; color: #9499a0; pointer-events: none; }
+  .content-input { box-sizing: border-box; height: 100%; min-height: 30px; padding: 0 8px; border: 1px solid #aaa; }
+  #menu { position: fixed; left: 640px; top: 80px; padding: 4px; background: white; border: 1px solid #555; }
+  #menu button { display: block; width: 100px; min-height: 30px; }
+</style>
+<aside class="sessions">
+  <div class="_SessionItem_fixture_1 _SessionItemIsActive_fixture_2" data-id="contact_1001">
+    <span class="_SessionItem__Name_fixture_3">测试好友 A</span>
+  </div>
+  <div class="_SessionItem_fixture_1" data-id="contact_1002">
+    <span class="_SessionItem__Name_fixture_3">测试好友 B</span>
+  </div>
+</aside>
+<main class="chat">
+  <div class="msg _Msg_fixture_1 _MsgIsMe_fixture_9">
+    <div class="_Msg__Content_fixture_2" data-content-type="text" data-msg-key="100000000000000001">今天天气真好，适合出去散步和拍照</div>
+  </div>
+  <div class="msg _Msg_fixture_2">
+    <div class="_Msg__Content_fixture_2" data-content-type="video" data-msg-key="100000000000000002">
+      <a href="https://www.bilibili.com/video/BV1fixture" class="VideoCard">
+        <span class="title">这是一个很长很长的视频标题用于测试截断是否正确生效</span>
+      </a>
+    </div>
+  </div>
+  <div class="msg _Msg_fixture_3">
+    <div class="_Msg__Content_fixture_2" data-content-type="picture" data-msg-key="100000000000000003">
+      <img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP" alt="图片消息">
+    </div>
+  </div>
+  <div class="composer">
+    <div class="toolbar _MessageSendBox__Toolbar_fixture_1">
+      <div class="_MessageSendBox__ToolBtn_fixture_1" id="native-pic-btn" title="选择图片">
+        <i class="_Icon_fixture_1 sic-BDC-image_line"></i>
+      </div>
+    </div>
+    <div class="textarea">
+      <div class="brt-root">
+        <div class="brt-placeholder">请输入消息内容</div>
+        <div class="content-input brt-editor" contenteditable="true"></div>
+      </div>
+    </div>
+    <button id="send" type="button">发送</button>
+  </div>
+</main>
+<script>
+  function syncActiveSessionFromHash() {
+    const match = location.hash.match(/^#\/whisper\/mid(\d+)/);
+    if (!match) return;
+    const targetId = `contact_${match[1]}`;
+    document.querySelectorAll('._SessionItem_fixture_1').forEach((item) => {
+      item.classList.toggle('_SessionItemIsActive_fixture_2', item.dataset.id === targetId);
+    });
+  }
+  document.querySelectorAll('._SessionItem_fixture_1').forEach((item) => {
+    item.addEventListener('click', () => {
+      const uid = item.dataset.id.replace(/^contact_/, '');
+      document.querySelectorAll('._SessionItem_fixture_1').forEach((row) => {
+        row.classList.toggle('_SessionItemIsActive_fixture_2', row === item);
+      });
+      location.hash = `#/whisper/mid${uid}`;
+    });
+  });
+  window.addEventListener('hashchange', syncActiveSessionFromHash);
+  syncActiveSessionFromHash();
+
+  document.addEventListener('contextmenu', (event) => {
+    const message = event.target.closest('._Msg_fixture_1, ._Msg_fixture_2, ._Msg_fixture_3, ._Msg_fixture_4');
+    if (!message) return;
+    event.preventDefault();
+    document.querySelector('#menu')?.remove();
+    const menu = document.createElement('div');
+    menu.id = 'menu';
+    const primary = document.createElement('button');
+    primary.textContent = message.className.includes('_MsgIsMe_') ? '撤回' : '举报';
+    const del = document.createElement('button');
+    del.textContent = '删除';
+    del.addEventListener('click', () => message.remove());
+    menu.append(primary, del);
+    document.body.append(menu);
+  });
+  window.addEventListener('click', () => {
+    document.querySelector('#menu')?.remove();
+  });
+  function captureAndEcho(editor) {
+    if (!editor.innerText) return;
+    const sent = editor.innerText;
+    document.body.dataset.lastAttempt = sent;
+    if (document.body.dataset.rejectSend === "true") return;
+    document.body.dataset.lastSent = sent;
+    editor.innerText = '';
+    const message = document.createElement('div');
+    message.className = 'msg _Msg_fixture_4 _MsgIsMe_fixture_9';
+    const content = document.createElement('div');
+    content.className = '_Msg__Content_fixture_2';
+    content.dataset.contentType = 'text';
+    content.dataset.msgKey = String(200000000000000001n + BigInt(document.querySelectorAll('._Msg_fixture_4').length));
+    content.innerText = sent;
+    message.append(content);
+    document.querySelector('.composer').before(message);
+  }
+  document.querySelector('#native-pic-btn').addEventListener('click', () => {
+    document.body.dataset.nativeImagePickerClicked = 'true';
+  });
+  document.querySelector('#send').addEventListener('click', () => {
+    const editor = document.querySelector('.content-input');
+    captureAndEcho(editor);
+  });
+  document.querySelector('.content-input').addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.shiftKey) return;
+    event.preventDefault();
+    const editor = event.currentTarget;
+    captureAndEcho(editor);
+  });
+  // 模拟 B 站消息中心原生粘贴处理：拦截 paste，只读取纯文本。
+  document.querySelector('.content-input').addEventListener('paste', (event) => {
+    event.stopPropagation();
+    event.preventDefault();
+    const text = event.clipboardData?.getData('Text') || event.clipboardData?.getData('text/plain') || '';
+    if (!text) return;
+    const editor = event.currentTarget;
+    editor.innerText = `${editor.innerText}${text}`;
+  });
+</script>

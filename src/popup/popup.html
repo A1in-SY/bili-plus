@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Bili Plus</title>
+    <link rel="stylesheet" href="popup.css">
+    <script src="popup.js" defer></script>
+  </head>
+  <body>
+    <header class="header">
+      <div class="brand">
+        <img class="brand-icon" src="icons/128.png" width="32" height="32" alt="">
+        <div class="brand-text">
+          <div class="brand-title">
+            <h1>Bili Plus</h1>
+            <span class="version" id="version" hidden></span>
+          </div>
+          <p class="brand-subtitle">B 站网页端体验增强</p>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <section class="group" aria-labelledby="video-title">
+        <div class="group-header">
+          <svg class="group-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <rect x="1.75" y="3" width="12.5" height="10" rx="2.5" stroke="currentColor" stroke-width="1.4"/>
+            <path d="M6.75 6.1L10.1 8L6.75 9.9V6.1Z" fill="currentColor"/>
+          </svg>
+          <h2 id="video-title">视频页</h2>
+        </div>
+
+        <div class="card">
+          <div class="item">
+            <label class="row" for="share-enabled">
+              <span class="copy">
+                <span class="title">私信分享视频</span>
+                <span class="desc">在视频分享面板添加私信入口，支持群发与附言</span>
+              </span>
+              <input type="checkbox" role="switch" id="share-enabled" disabled>
+            </label>
+
+            <div class="subpanel" id="share-subpanel" hidden>
+              <div class="share-account" id="share-account" hidden>
+                <label class="subrow" for="card-mode">
+                  <span class="copy">
+                    <span class="title">发送视频卡片</span>
+                    <span class="desc">以原生卡片发送，关闭时发纯文本链接</span>
+                  </span>
+                  <input type="checkbox" role="switch" id="card-mode" disabled>
+                </label>
+                <div class="subrow card-binding">
+                  <span class="bind-status" id="card-state" data-bound="false"></span>
+                  <button type="button" class="action-btn" id="card-bind" disabled>扫码绑定</button>
+                </div>
+              </div>
+              <p class="share-hint" id="share-hint" hidden></p>
+            </div>
+          </div>
+
+          <div class="item">
+            <label class="row" for="subtitle-enabled">
+              <span class="copy">
+                <span class="title">导出视频字幕</span>
+                <span class="desc">在播放器字幕菜单导出 SRT / TXT，兼容合集</span>
+              </span>
+              <input type="checkbox" role="switch" id="subtitle-enabled" disabled>
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <section class="group" aria-labelledby="dynamic-title">
+        <div class="group-header">
+          <svg class="group-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M8 2L9.45 5.95L13.5 7.25L9.45 8.55L8 12.5L6.55 8.55L2.5 7.25L6.55 5.95L8 2Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/>
+            <circle cx="12.75" cy="12.25" r="1.15" fill="currentColor"/>
+          </svg>
+          <h2 id="dynamic-title">动态页</h2>
+        </div>
+
+        <div class="card">
+          <div class="item">
+            <label class="row" for="lottery-result-enabled">
+              <span class="copy">
+                <span class="title">折叠抽奖结果</span>
+                <span class="desc">自动收起动态流与空间的官方开奖公告</span>
+              </span>
+              <input type="checkbox" role="switch" id="lottery-result-enabled" disabled>
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <section class="group" aria-labelledby="message-title">
+        <div class="group-header">
+          <svg class="group-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M2.5 4.5C2.5 3.4 3.4 2.5 4.5 2.5H11.5C12.6 2.5 13.5 3.4 13.5 4.5V9.25C13.5 10.35 12.6 11.25 11.5 11.25H6.6L3.6 13.35C3.22 13.61 2.7 13.34 2.7 12.88V11.1C2.57 10.82 2.5 10.5 2.5 10.15V4.5Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/>
+            <path d="M5.5 6.2H10.5M5.5 8.4H8.6" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+          </svg>
+          <h2 id="message-title">私信页</h2>
+        </div>
+
+        <div class="card">
+          <div class="item">
+            <label class="row" for="im-enabled">
+              <span class="copy">
+                <span class="title">私信引用与粘贴图片</span>
+                <span class="desc">右键引用并跳回原消息，输入框支持粘贴发图</span>
+              </span>
+              <input type="checkbox" role="switch" id="im-enabled" disabled>
+            </label>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <p id="feedback" role="status" aria-live="polite" data-state="idle">修改后刷新对应 B 站页面生效</p>
+    </footer>
+  </body>
+</html>

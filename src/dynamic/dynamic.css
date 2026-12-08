@@ -1,0 +1,27 @@
+.bili-dyn-item__body[data-bili-plus-lottery-collapsed] {
+  display: none !important;
+}
+
+.bili-dyn-item__main > [data-bili-plus-lottery-toggle] {
+  display: block;
+  width: fit-content;
+  margin: 6px 0;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--graph_bg_regular, #f1f2f3);
+  color: var(--text2, #61666d);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.bili-dyn-item__main > [data-bili-plus-lottery-toggle]:hover {
+  background: var(--graph_bg_thick, #e3e5e7);
+}
+
+.bili-dyn-item__main > [data-bili-plus-lottery-toggle]:focus-visible {
+  outline: 2px solid var(--brand_blue, #00aeec);
+  outline-offset: 2px;
+}
