@@ -9,6 +9,7 @@ const switches = {
   imVideoCardEnabled: byId('im-video-card-enabled'),
   shareEnabled: byId('share-enabled'),
   lotteryResultEnabled: byId('lottery-result-enabled'),
+  chargingContentEnabled: byId('charging-content-enabled'),
 };
 
 const TABS = ['video', 'dynamic', 'im'];
@@ -103,7 +104,11 @@ async function detectInitialTab() {
     if (!userPickedTab) setTab('video');
     return;
   }
-  if (tabUrl.startsWith('https://t.bilibili.com/') || tabUrl.startsWith('https://space.bilibili.com/')) {
+  if (
+    tabUrl.startsWith('https://t.bilibili.com/')
+    || tabUrl.startsWith('https://space.bilibili.com/')
+    || tabUrl.startsWith('https://www.bilibili.com/opus/')
+  ) {
     if (!userPickedTab) setTab('dynamic');
     return;
   }

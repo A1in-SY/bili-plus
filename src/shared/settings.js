@@ -5,6 +5,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   imVideoCardEnabled: true,
   shareEnabled: true,
   lotteryResultEnabled: true,
+  chargingContentEnabled: true,
 });
 
 const LEGACY_IM_KEYS = new Set(['imQuoteEnabled', 'imImageEnabled', 'imVideoCardEnabled']);

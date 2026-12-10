@@ -32,7 +32,7 @@ test('工具栏设置保存后可重开读取，各功能开关独立', async (t
   await popup.goto(url);
   for (const [tab, ids] of [
     ['video', ['share-enabled', 'subtitle-enabled']],
-    ['dynamic', ['lottery-result-enabled']],
+    ['dynamic', ['charging-content-enabled', 'lottery-result-enabled']],
     ['im', ['im-quote-enabled', 'im-image-enabled', 'im-video-card-enabled']],
   ]) {
     await popup.locator(`#tab-${tab}`).click();

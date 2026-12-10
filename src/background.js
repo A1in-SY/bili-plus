@@ -1,6 +1,7 @@
 import { CHANNEL } from './shared/client.js';
 import { DEFAULT_SETTINGS, readSettings } from './shared/settings.js';
 import { pollTvLogin, sendCard, startTvLogin } from './share/card-service.js';
+import { buildShareParams, parseShareResult, SHARE_CLICK_URL } from './dynamic/share-content.js';
 import { readSubtitlePage } from './subtitle/page.js';
 
 const trustedStorage = chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
@@ -12,6 +13,35 @@ const imShareTypes = new Set(['share.state', 'share.sendCard']);
 const qrFlows = new Map();
 const writeQueue = new Map();
 const settingsKey = 'settings';
+const shareHeaderRuleId = 1;
+
+async function installShareHeaderRule() {
+  try {
+    await chrome.declarativeNetRequest.updateDynamicRules({
+      removeRuleIds: [shareHeaderRuleId],
+      addRules: [{
+        id: shareHeaderRuleId,
+        priority: 1,
+        action: {
+          type: 'modifyHeaders',
+          requestHeaders: [
+            { header: 'origin', operation: 'remove' },
+            { header: 'referer', operation: 'set', value: 'https://www.bilibili.com/' },
+          ],
+        },
+        condition: {
+          urlFilter: '||api.bilibili.com/x/share/click',
+          resourceTypes: ['xmlhttprequest'],
+          initiatorDomains: [chrome.runtime.id],
+        },
+      }],
+    });
+  } catch {
+    // 修改请求头失败时仍尝试直接请求。
+  }
+}
+
+const shareHeaderReady = installShareHeaderRule();
 
 function urlOrNull(value) {
   if (typeof value !== 'string') return null;
@@ -29,6 +59,7 @@ function scopeFor(sender) {
   const url = urlOrNull(sender.url);
   if (url?.origin === messageOrigin) return 'im';
   if (url?.origin === 'https://t.bilibili.com' || url?.origin === 'https://space.bilibili.com') return 'dynamic';
+  if (url?.origin === 'https://www.bilibili.com' && url.pathname.startsWith('/opus/')) return 'dynamic';
   if (url?.origin !== videoOrigin) return null;
   if (url.pathname.startsWith('/video/')) return 'video';
   if (url.pathname.startsWith('/list/')) return 'list';
@@ -340,6 +371,58 @@ async function handleShare(type, payload, sender, scope) {
   }
 }
 
+const chargingCache = new Map();
+const chargingRequests = new Map();
+const chargingCacheTtl = 10 * 60 * 1000;
+const chargingCacheLimit = 200;
+
+async function fetchChargingContent({ oid } = {}) {
+  const id = typeof oid === 'string' ? oid : '';
+  if (!/^[1-9]\d{0,19}$/.test(id)) throw new Error('动态 ID 无效。');
+
+  const cached = chargingCache.get(id);
+  if (cached && Date.now() - cached.at < chargingCacheTtl) return cached.data;
+  if (chargingRequests.has(id)) return chargingRequests.get(id);
+
+  const task = (async () => {
+    await shareHeaderReady;
+    const body = buildShareParams(id, `bili-plus-${crypto.randomUUID()}`);
+    let response;
+    try {
+      response = await fetch(SHARE_CLICK_URL, {
+        method: 'POST',
+        credentials: 'omit',
+        redirect: 'error',
+        referrer: 'https://www.bilibili.com/',
+        signal: AbortSignal.timeout(10000),
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body,
+      });
+    } catch {
+      throw new Error('网络异常，无法获取充电专属内容。');
+    }
+    if (!response.ok) throw new Error(`获取充电专属内容失败（HTTP ${response.status}）。`);
+    let json;
+    try {
+      json = await response.json();
+    } catch {
+      throw new Error('获取充电专属内容失败，响应异常。');
+    }
+    if (json?.code !== 0) throw new Error(json?.message || '获取充电专属内容失败。');
+    const parsed = parseShareResult(json.data);
+    if (!parsed) throw new Error('该动态没有可获取的文字内容。');
+    const data = { oid: id, content: parsed.content.slice(0, 20000), link: parsed.link, image: parsed.image };
+    chargingCache.set(id, { at: Date.now(), data });
+    if (chargingCache.size > chargingCacheLimit) {
+      chargingCache.delete(chargingCache.keys().next().value);
+    }
+    return data;
+  })().finally(() => chargingRequests.delete(id));
+
+  chargingRequests.set(id, task);
+  return task;
+}
+
 async function handleMessage({ type, payload }, sender) {
   const scope = scopeFor(sender);
   if (!scope) throw new Error('当前页面无法访问扩展操作。');
@@ -351,6 +434,7 @@ async function handleMessage({ type, payload }, sender) {
     if (type === 'subtitle.page') return getSubtitlePage(payload, sender);
     if (type === 'subtitle.fetch') return fetchSubtitle(payload);
   }
+  if (scope === 'dynamic' && type === 'dynamic.chargingContent') return fetchChargingContent(payload);
   if (scope === 'video' && type.startsWith('share.')) return handleShare(type, payload, sender, scope);
   if (scope === 'im' && imShareTypes.has(type)) return handleShare(type, payload, sender, scope);
   throw new Error('当前页面无法访问该操作。');

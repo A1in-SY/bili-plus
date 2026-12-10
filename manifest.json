@@ -52,7 +52,7 @@
       "run_at": "document_start"
     },
     {
-      "matches": ["https://t.bilibili.com/*", "https://space.bilibili.com/*"],
+      "matches": ["https://t.bilibili.com/*", "https://space.bilibili.com/*", "https://www.bilibili.com/opus/*"],
       "js": ["dynamic.js"],
       "css": ["dynamic.css"],
       "run_at": "document_idle"
