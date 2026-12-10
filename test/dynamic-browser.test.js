@@ -156,6 +156,7 @@ test('只在动态流和空间动态列表生效，工具栏开关刷新后应�
 
   const popup = await context.newPage();
   await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+  await popup.locator('#tab-dynamic').click();
   await popup.locator('#lottery-result-enabled:checked:enabled').waitFor();
   await popup.locator('#lottery-result-enabled').uncheck();
   await popup.locator('#feedback').filter({ hasText: '已保存' }).waitFor();
@@ -164,5 +165,6 @@ test('只在动态流和空间动态列表生效，工具栏开关刷新后应�
   await bodyOf(cardAt(page)).waitFor();
   await assert.rejects(toggle(cardAt(page)).waitFor({ timeout: 500 }), { name: 'TimeoutError' });
   await popup.reload();
+  await popup.locator('#tab-dynamic').click();
   await popup.locator('#lottery-result-enabled:not(:checked):enabled').waitFor();
 });

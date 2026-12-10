@@ -1,6 +1,8 @@
-import { getAuth } from '../shared/auth.js';
+import { getAuth, readCookie } from '../shared/auth.js';
+import { getSettings, request } from '../shared/client.js';
 import { createLogger } from '../shared/logger.js';
 import { encWbi, extractWbiKey, parseWbiImgUrls } from '../shared/wbi.js';
+import { fetchVideoCardInfo, formatDuration, parsePastedVideoLinks } from './video-link.js';
 
 export const IMAGE_TRAY_SELECTOR = '[data-bili-im-plus-image-tray="true"]';
 export const IMAGE_LIGHTBOX_SELECTOR = '[data-bili-im-plus-image-lightbox="true"]';
@@ -16,8 +18,9 @@ export const ALLOWED_IMAGE_TYPES = Object.freeze({
 const API_BILI = 'https://api.bilibili.com';
 const API_IM = 'https://api.vc.bilibili.com';
 const WBI_TTL_MS = 30 * 60 * 1000;
+const VIDEO_CACHE_TTL_MS = 5 * 60 * 1000;
 const SEND_INTERVAL_MS = 180;
-const logger = createLogger('私信图片');
+const logger = createLogger('私信附件');
 
 const sleep = (delay) => new Promise((resolve) => window.setTimeout(resolve, delay));
 
@@ -232,6 +235,151 @@ export const imagePasteStyles = `
   .bili-im-plus-image-item[data-status="failed"] .bili-im-plus-image-overlay {
     background: rgba(185, 28, 28, .72);
   }
+  .bili-im-plus-video-item {
+    position: relative;
+    flex: 0 0 auto;
+    width: 248px;
+    height: 60px;
+  }
+  .bili-im-plus-video-card {
+    box-sizing: border-box;
+    display: flex;
+    align-items: stretch;
+    width: 100%;
+    height: 100%;
+    border-radius: 10px;
+    border: 1px solid var(--line_regular, #dcdfe6);
+    background: var(--bg1, #fff);
+    overflow: hidden;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  .bili-im-plus-video-card:hover {
+    border-color: var(--brand_blue, #00aeec);
+  }
+  html.bili_dark .bili-im-plus-video-card {
+    border-color: var(--line_regular, #3d4048);
+    background: #202329;
+  }
+  .bili-im-plus-video-item[data-status="failed"] .bili-im-plus-video-card,
+  .bili-im-plus-video-item[data-status="resolve-failed"] .bili-im-plus-video-card {
+    border-color: #ef4444;
+    box-shadow: 0 0 0 1px rgba(239, 68, 68, .25);
+  }
+  .bili-im-plus-video-item[data-status="failed"] .bili-im-plus-image-overlay,
+  .bili-im-plus-video-item[data-status="resolve-failed"] .bili-im-plus-image-overlay {
+    background: rgba(185, 28, 28, .72);
+  }
+  .bili-im-plus-video-cover {
+    position: relative;
+    flex: 0 0 88px;
+    width: 88px;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #eef0f3;
+    color: #9499a0;
+    overflow: hidden;
+    text-decoration: none;
+  }
+  html.bili_dark .bili-im-plus-video-cover {
+    background: #2b2f38;
+    color: #7c828d;
+  }
+  .bili-im-plus-video-item[data-status="resolving"] .bili-im-plus-video-cover {
+    animation: bili-im-plus-video-pulse 1.3s ease-in-out infinite;
+  }
+  @keyframes bili-im-plus-video-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: .55; }
+  }
+  .bili-im-plus-video-cover-img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    user-select: none;
+  }
+  .bili-im-plus-video-cover-icon {
+    width: 22px;
+    height: 22px;
+    display: block;
+  }
+  .bili-im-plus-video-badge {
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: rgba(18, 20, 24, .74);
+    color: #fff;
+    font-size: 10px;
+    line-height: 1.3;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+  }
+  .bili-im-plus-video-badge svg {
+    width: 8px;
+    height: 8px;
+    display: block;
+  }
+  .bili-im-plus-video-body {
+    flex: 1;
+    min-width: 0;
+    padding: 7px 14px 6px 9px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 2px;
+  }
+  .bili-im-plus-video-title {
+    display: block;
+    color: var(--text1, #18191c);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.35;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-decoration: none;
+  }
+  .bili-im-plus-video-title:hover {
+    color: var(--brand_blue, #00aeec);
+  }
+  html.bili_dark .bili-im-plus-video-title {
+    color: var(--text1, #e5e7eb);
+  }
+  .bili-im-plus-video-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    min-width: 0;
+  }
+  .bili-im-plus-video-meta {
+    flex: 1;
+    min-width: 0;
+    color: var(--text3, #6d737a);
+    font-size: 11px;
+    line-height: 1.35;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  html.bili_dark .bili-im-plus-video-meta {
+    color: var(--text2, #9aa0a9);
+  }
+  .bili-im-plus-video-item[data-status="failed"] .bili-im-plus-video-meta,
+  .bili-im-plus-video-item[data-status="resolve-failed"] .bili-im-plus-video-meta {
+    color: #dc2626;
+  }
+  html.bili_dark .bili-im-plus-video-item[data-status="failed"] .bili-im-plus-video-meta,
+  html.bili_dark .bili-im-plus-video-item[data-status="resolve-failed"] .bili-im-plus-video-meta {
+    color: #fca5a5;
+  }
   .bili-im-plus-image-error {
     margin-top: 8px;
     padding: 5px 8px;
@@ -316,6 +464,9 @@ export const imagePasteStyles = `
     cursor: pointer;
     transition: background .15s, transform .12s;
   }
+  .bili-im-plus-lightbox-btn[hidden] {
+    display: none;
+  }
   .bili-im-plus-lightbox-btn:hover {
     background: rgba(38, 42, 50, .96);
     transform: scale(1.05);
@@ -347,12 +498,91 @@ export const imagePasteStyles = `
   }
 `;
 
-export function createImagePaste({ findEditor, isVisible, classNameOf, cleanText, showNotice }) {
+export function createImagePaste({
+  findEditor,
+  isVisible,
+  classNameOf,
+  cleanText,
+  showNotice,
+  imageEnabled = true,
+  videoCardEnabled = true,
+}) {
   let nextId = 1;
   let draft = null; // { recipient, senderUid, items: [], sending: false, error: '' }
   let lightbox = null; // { itemId, element, img, meta, prevBtn, nextBtn }
   let activeFileInput = null;
   let wbiCache = { key: '', expire: 0 };
+  const features = {
+    image: Boolean(imageEnabled),
+    videoCard: Boolean(videoCardEnabled),
+  };
+  let bindingState = { uid: '', bound: false, loaded: false };
+  let bindingTask = null;
+  const videoCache = new Map(); // videoId -> { info, expire }
+
+  function imageItems() {
+    return (draft?.items || []).filter((item) => item.kind === 'image');
+  }
+
+  function setBindingState(uid, state) {
+    bindingState = {
+      uid: String(uid || ''),
+      bound: Boolean(state?.bound),
+      loaded: true,
+    };
+    return { ...bindingState };
+  }
+
+  async function refreshBindingState() {
+    const auth = getAuth();
+    if (!auth) {
+      return setBindingState('', { bound: false });
+    }
+    if (bindingTask && bindingTask.uid === auth.uid) {
+      return bindingTask.promise;
+    }
+    const uid = auth.uid;
+    const promise = request('share.state', { uid })
+      .then((state) => {
+        if (getAuth()?.uid === uid) return setBindingState(uid, state);
+        return { ...bindingState };
+      })
+      .catch((error) => {
+        logger.warn('读取视频卡片绑定状态失败', error);
+        return { ...bindingState };
+      })
+      .finally(() => {
+        if (bindingTask?.promise === promise) bindingTask = null;
+      });
+    bindingTask = { uid, promise };
+    return promise;
+  }
+
+  function setFeatures({ image, videoCard } = {}) {
+    if (typeof image === 'boolean') features.image = image;
+    if (typeof videoCard === 'boolean') {
+      const enabledNow = videoCard && !features.videoCard;
+      features.videoCard = videoCard;
+      if (enabledNow) void refreshBindingState();
+    }
+  }
+
+  async function refreshFeatureState() {
+    try {
+      const latest = await getSettings();
+      if (latest) {
+        setFeatures({
+          image: latest.imImageEnabled,
+          videoCard: latest.imVideoCardEnabled,
+        });
+      }
+    } catch {
+      // Keep cached feature flags when background is briefly unavailable.
+    }
+    if (features.videoCard) {
+      await refreshBindingState();
+    }
+  }
 
   function isActiveContactRow(element) {
     if (!(element instanceof Element) || !isVisible(element)) return false;
@@ -524,8 +754,57 @@ export function createImagePaste({ findEditor, isVisible, classNameOf, cleanText
     }
   }
 
-  function revokeItem(item) {
-    if (!item?.objectUrl) return;
+  async function sendVideoCardMessage(auth, receiverUid, videoInfo, buvid, ticket) {
+    try {
+      const result = await request('share.sendCard', {
+        uid: auth.uid,
+        receiverId: receiverUid,
+        videoInfo: {
+          aid: videoInfo.aid,
+          title: videoInfo.title,
+          author: videoInfo.author,
+          cover: videoInfo.cover,
+        },
+        buvid,
+        ticket,
+      });
+      if (result?.success) return { success: true };
+      if (result?.authError) {
+        return {
+          success: false,
+          authError: true,
+          uncertain: false,
+          error: result.error || '视频卡片绑定已失效，请点击工具栏 Bili Plus 图标重新扫码绑定',
+        };
+      }
+      if (result?.uncertain) {
+        return {
+          success: false,
+          uncertain: true,
+          error: result.error || '投递结果未知，请查看会话确认，避免重复发送',
+        };
+      }
+      return {
+        success: false,
+        uncertain: false,
+        error: result?.error || '视频卡片发送失败，请重试',
+      };
+    } catch {
+      return {
+        success: false,
+        uncertain: true,
+        error: '无法确认视频卡片发送结果，请查看会话确认，避免重复发送',
+      };
+    }
+  }
+
+  function disposeItem(item) {
+    if (!item) return;
+    if (item.controller) {
+      item.controller.abort();
+      item.controller = null;
+    }
+    if (!item.objectUrl) return;
     try { URL.revokeObjectURL(item.objectUrl); } catch { /* ignore */ }
     item.objectUrl = '';
   }
@@ -608,7 +887,7 @@ export function createImagePaste({ findEditor, isVisible, classNameOf, cleanText
 
   function updateLightboxView() {
     if (!lightbox) return;
-    const items = draft?.items || [];
+    const items = imageItems();
     const index = items.findIndex((item) => item.id === lightbox.itemId);
     if (index < 0) {
       closeLightbox();
@@ -636,19 +915,20 @@ export function createImagePaste({ findEditor, isVisible, classNameOf, cleanText
   }
 
   function stepLightbox(delta) {
-    if (!lightbox || !draft?.items.length) return;
-    const index = draft.items.findIndex((item) => item.id === lightbox.itemId);
+    const items = imageItems();
+    if (!lightbox || !items.length) return;
+    const index = items.findIndex((item) => item.id === lightbox.itemId);
     if (index < 0) {
       closeLightbox();
       return;
     }
-    const nextIndex = (index + delta + draft.items.length) % draft.items.length;
-    lightbox.itemId = draft.items[nextIndex].id;
+    const nextIndex = (index + delta + items.length) % items.length;
+    lightbox.itemId = items[nextIndex].id;
     updateLightboxView();
   }
 
   function openLightbox(itemId) {
-    if (!draft?.items.some((item) => item.id === itemId)) return;
+    if (!imageItems().some((item) => item.id === itemId)) return;
     if (lightbox) {
       lightbox.itemId = itemId;
       updateLightboxView();
@@ -723,28 +1003,181 @@ export function createImagePaste({ findEditor, isVisible, classNameOf, cleanText
   function clearDraft(focusEditor = false) {
     closeLightbox();
     if (draft) {
-      draft.items.forEach(revokeItem);
+      draft.items.forEach(disposeItem);
       draft = null;
     }
     clearHostMarkers();
     if (focusEditor) findEditor()?.focus();
   }
 
-  function removeItemById(id) {
+  function refreshDraftError(targetDraft = draft) {
+    if (!targetDraft) return;
+    if (!targetDraft.items.some((item) => item.status === 'failed' || item.status === 'resolve-failed')) {
+      targetDraft.error = '';
+    }
+  }
+
+  function removeItemById(id, focusEditor = true) {
     if (!draft || draft.sending) return;
     const index = draft.items.findIndex((item) => item.id === id);
     if (index < 0) return;
     const [removed] = draft.items.splice(index, 1);
-    revokeItem(removed);
+    disposeItem(removed);
     if (!draft.items.length) {
-      clearDraft(true);
+      clearDraft(focusEditor);
       return;
     }
-    if (!draft.items.some((item) => item.status === 'failed')) {
-      draft.error = '';
-    }
+    refreshDraftError(draft);
     renderTray();
-    findEditor()?.focus();
+    if (focusEditor) findEditor()?.focus();
+  }
+
+  function renderImageItem(item) {
+    const card = document.createElement('div');
+    card.className = 'bili-im-plus-image-item';
+    card.dataset.imageId = String(item.id);
+    card.dataset.attachmentId = String(item.id);
+    card.dataset.status = item.status;
+    const meta = `${item.imageType.toUpperCase()} · ${formatByteSize(item.file.size)}`;
+    card.title = item.error ? `${meta} · ${item.error}` : meta;
+
+    const frame = document.createElement('button');
+    frame.type = 'button';
+    frame.className = 'bili-im-plus-image-frame';
+    frame.dataset.biliImPlusImageOpen = String(item.id);
+    frame.setAttribute('aria-label', '查看原图');
+    const thumb = document.createElement('img');
+    thumb.className = 'bili-im-plus-image-thumb';
+    thumb.src = item.objectUrl;
+    thumb.alt = `待发送图片 ${item.imageType.toUpperCase()}`;
+    frame.append(thumb);
+    frame.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      openLightbox(item.id);
+    });
+
+    if (item.status === 'uploading' || item.status === 'sending' || item.status === 'failed') {
+      const overlay = document.createElement('div');
+      overlay.className = 'bili-im-plus-image-overlay';
+      if (item.status === 'uploading') overlay.textContent = '上传中';
+      else if (item.status === 'sending') overlay.textContent = '发送中';
+      else overlay.textContent = '失败';
+      frame.append(overlay);
+    }
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'bili-im-plus-image-remove';
+    removeBtn.dataset.biliImPlusImageRemove = String(item.id);
+    removeBtn.title = '移除图片';
+    removeBtn.setAttribute('aria-label', '移除图片');
+    removeBtn.disabled = draft.sending;
+    removeBtn.innerHTML = '<svg viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+    removeBtn.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      removeItemById(item.id);
+    });
+
+    card.append(frame, removeBtn);
+    return card;
+  }
+
+  function renderVideoItem(item) {
+    const wrapper = document.createElement('div');
+    wrapper.className = 'bili-im-plus-video-item';
+    wrapper.dataset.videoId = item.videoId;
+    wrapper.dataset.attachmentId = String(item.id);
+    wrapper.dataset.status = item.status;
+
+    const titleText = item.videoInfo?.title || item.fallbackTitle || item.videoId;
+    const authorText = item.videoInfo?.author || '';
+    const href = item.videoInfo?.url || item.canonicalUrl;
+    if (item.error) {
+      wrapper.title = `${titleText} · ${item.error}`;
+    } else if (item.hasTimestampOrPart) {
+      wrapper.title = `${titleText}（视频卡片不含分P/空降时间）`;
+    } else {
+      wrapper.title = authorText ? `${titleText} · ${authorText}` : titleText;
+    }
+
+    const card = document.createElement('div');
+    card.className = 'bili-im-plus-video-card';
+
+    const cover = document.createElement('a');
+    cover.className = 'bili-im-plus-video-cover';
+    cover.href = href;
+    cover.target = '_blank';
+    cover.rel = 'noopener noreferrer';
+    cover.setAttribute('aria-label', `打开视频：${titleText}`);
+
+    if (item.videoInfo?.thumbUrl) {
+      const img = document.createElement('img');
+      img.className = 'bili-im-plus-video-cover-img';
+      img.src = item.videoInfo.thumbUrl;
+      img.referrerPolicy = 'no-referrer';
+      img.alt = '';
+      cover.append(img);
+    } else {
+      cover.innerHTML = '<svg class="bili-im-plus-video-cover-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3" stroke="currentColor" stroke-width="1.6"/><path d="M10 9.2L15.2 12L10 14.8V9.2Z" fill="currentColor"/></svg>';
+    }
+
+    if (item.status === 'sending' || item.status === 'failed' || item.status === 'resolve-failed') {
+      const overlay = document.createElement('div');
+      overlay.className = 'bili-im-plus-image-overlay';
+      overlay.textContent = item.status === 'sending' ? '发送中' : '失败';
+      cover.append(overlay);
+    } else {
+      const badge = document.createElement('span');
+      badge.className = 'bili-im-plus-video-badge';
+      const durationText = formatDuration(item.videoInfo?.duration);
+      badge.innerHTML = '<svg viewBox="0 0 10 10" fill="none" aria-hidden="true"><path d="M2.2 1.6L8.4 5L2.2 8.4V1.6Z" fill="currentColor"/></svg>';
+      badge.append(durationText || '视频');
+      cover.append(badge);
+    }
+
+    const body = document.createElement('div');
+    body.className = 'bili-im-plus-video-body';
+
+    const titleLink = document.createElement('a');
+    titleLink.className = 'bili-im-plus-video-title';
+    titleLink.href = href;
+    titleLink.target = '_blank';
+    titleLink.rel = 'noopener noreferrer';
+    titleLink.textContent = titleText;
+
+    const footer = document.createElement('div');
+    footer.className = 'bili-im-plus-video-footer';
+
+    const meta = document.createElement('span');
+    meta.className = 'bili-im-plus-video-meta';
+    if (item.status === 'resolving') meta.textContent = '解析视频信息…';
+    else if (item.status === 'resolve-failed') meta.textContent = '解析失败';
+    else if (item.status === 'sending') meta.textContent = '发送中…';
+    else if (item.status === 'failed') meta.textContent = '发送失败';
+    else meta.textContent = authorText ? `UP · ${authorText}` : (item.videoInfo?.bvid || item.videoId);
+
+    footer.append(meta);
+    body.append(titleLink, footer);
+    card.append(cover, body);
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'bili-im-plus-image-remove';
+    removeBtn.dataset.biliImPlusImageRemove = String(item.id);
+    removeBtn.title = '移除视频卡片';
+    removeBtn.setAttribute('aria-label', '移除视频卡片');
+    removeBtn.disabled = draft.sending;
+    removeBtn.innerHTML = '<svg viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+    removeBtn.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      removeItemById(item.id);
+    });
+
+    wrapper.append(card, removeBtn);
+    return wrapper;
   }
 
   function renderTray() {
@@ -753,7 +1186,7 @@ export function createImagePaste({ findEditor, isVisible, classNameOf, cleanText
       clearHostMarkers();
       return;
     }
-    // 发送过程中如果用户已切换到其他会话，不在新会话输入框里显示旧会话的缩略图，但继续完成已确认的投递。
+    // 发送过程中如果用户已切换到其他会话，不在新会话输入框里显示旧会话的附件，但继续完成已确认的投递。
     const current = resolveRecipient();
     if (draft.sending && (!current.ok || current.uid !== draft.recipient.uid)) {
       clearHostMarkers();
@@ -783,60 +1216,13 @@ export function createImagePaste({ findEditor, isVisible, classNameOf, cleanText
     tray.dataset.biliImPlusImageTray = 'true';
     tray.dataset.recipientUid = draft.recipient.uid;
     tray.setAttribute('role', 'region');
-    tray.setAttribute('aria-label', `待发送图片（发送给 ${draft.recipient.name}）`);
+    tray.setAttribute('aria-label', `待发送附件（发送给 ${draft.recipient.name}）`);
 
     const list = document.createElement('div');
     list.className = 'bili-im-plus-image-list';
 
     for (const item of draft.items) {
-      const card = document.createElement('div');
-      card.className = 'bili-im-plus-image-item';
-      card.dataset.imageId = String(item.id);
-      card.dataset.status = item.status;
-      const meta = `${item.imageType.toUpperCase()} · ${formatByteSize(item.file.size)}`;
-      card.title = item.error ? `${meta} · ${item.error}` : meta;
-
-      const frame = document.createElement('button');
-      frame.type = 'button';
-      frame.className = 'bili-im-plus-image-frame';
-      frame.dataset.biliImPlusImageOpen = String(item.id);
-      frame.setAttribute('aria-label', '查看原图');
-      const thumb = document.createElement('img');
-      thumb.className = 'bili-im-plus-image-thumb';
-      thumb.src = item.objectUrl;
-      thumb.alt = `待发送图片 ${item.imageType.toUpperCase()}`;
-      frame.append(thumb);
-      frame.addEventListener('click', (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        openLightbox(item.id);
-      });
-
-      if (item.status === 'uploading' || item.status === 'sending' || item.status === 'failed') {
-        const overlay = document.createElement('div');
-        overlay.className = 'bili-im-plus-image-overlay';
-        if (item.status === 'uploading') overlay.textContent = '上传中';
-        else if (item.status === 'sending') overlay.textContent = '发送中';
-        else overlay.textContent = '失败';
-        frame.append(overlay);
-      }
-
-      const removeBtn = document.createElement('button');
-      removeBtn.type = 'button';
-      removeBtn.className = 'bili-im-plus-image-remove';
-      removeBtn.dataset.biliImPlusImageRemove = String(item.id);
-      removeBtn.title = '移除图片';
-      removeBtn.setAttribute('aria-label', '移除图片');
-      removeBtn.disabled = draft.sending;
-      removeBtn.innerHTML = '<svg viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
-      removeBtn.addEventListener('click', (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        removeItemById(item.id);
-      });
-
-      card.append(frame, removeBtn);
-      list.append(card);
+      list.append(item.kind === 'video' ? renderVideoItem(item) : renderImageItem(item));
     }
 
     tray.append(list);
@@ -851,10 +1237,148 @@ export function createImagePaste({ findEditor, isVisible, classNameOf, cleanText
     mount.container.insertBefore(tray, mount.before);
   }
 
+  function ensureDraftFor(auth, recipient) {
+    // 如果当前草稿属于另一个会话或账号，先清空再挂载新会话草稿。
+    if (draft && (draft.recipient.uid !== recipient.uid || draft.senderUid !== auth.uid)) {
+      clearDraft();
+    }
+    return draft || {
+      recipient,
+      senderUid: auth.uid,
+      items: [],
+      sending: false,
+      error: '',
+    };
+  }
+
+  function getCachedVideo(videoId) {
+    const cached = videoCache.get(videoId);
+    if (!cached) return null;
+    if (Date.now() >= cached.expire) {
+      videoCache.delete(videoId);
+      return null;
+    }
+    return cached.info;
+  }
+
+  function cacheVideoInfo(videoId, info) {
+    const entry = { info, expire: Date.now() + VIDEO_CACHE_TTL_MS };
+    videoCache.set(videoId, entry);
+    if (info.bvid) videoCache.set(info.bvid, entry);
+    if (info.aid) videoCache.set(`av${info.aid}`, entry);
+  }
+
+  function hasQueuedVideo(activeDraft, videoId, info = null) {
+    return activeDraft.items.some((item) => {
+      if (item.kind !== 'video') return false;
+      if (item.videoId === videoId) return true;
+      if (info?.aid && item.videoInfo?.aid === info.aid) return true;
+      if (info?.bvid && (item.videoId === info.bvid || item.videoInfo?.bvid === info.bvid)) return true;
+      return false;
+    });
+  }
+
+  async function resolveVideoItem(targetDraft, item) {
+    const controller = new AbortController();
+    item.controller = controller;
+    try {
+      const info = await fetchVideoCardInfo(item.videoId, {
+        fallbackTitle: item.fallbackTitle,
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted || draft !== targetDraft || !targetDraft.items.includes(item)) return;
+      item.controller = null;
+      cacheVideoInfo(item.videoId, info);
+      const duplicate = targetDraft.items.some((other) => (
+        other !== item && other.kind === 'video' && other.videoInfo?.aid === info.aid
+      ));
+      if (duplicate) {
+        const pos = targetDraft.items.indexOf(item);
+        if (pos >= 0) targetDraft.items.splice(pos, 1);
+        refreshDraftError(targetDraft);
+        renderTray();
+        showNotice('该视频已在待发送列表中');
+        return;
+      }
+      item.videoInfo = info;
+      item.status = 'ready';
+      item.error = '';
+      refreshDraftError(targetDraft);
+      renderTray();
+    } catch (error) {
+      if (controller.signal.aborted || draft !== targetDraft || !targetDraft.items.includes(item)) return;
+      item.controller = null;
+      logger.warn('视频信息解析失败', error);
+      item.status = 'resolve-failed';
+      item.error = error.message || '无法获取视频信息';
+      targetDraft.error = `视频信息解析失败（${item.error}），请移除后重试`;
+      renderTray();
+    }
+  }
+
+  function addVideoCards(entries, auth, recipient) {
+    if (!entries.length) return false;
+    if (draft?.sending) {
+      showNotice('当前附件正在发送，请稍候');
+      return false;
+    }
+
+    const activeDraft = ensureDraftFor(auth, recipient);
+    let added = 0;
+    let skippedDuplicate = 0;
+    let hitLimit = false;
+    const toResolve = [];
+
+    for (const entry of entries) {
+      const cached = getCachedVideo(entry.videoId);
+      if (hasQueuedVideo(activeDraft, entry.videoId, cached)) {
+        skippedDuplicate += 1;
+        continue;
+      }
+      if (activeDraft.items.length >= MAX_QUEUED_IMAGES) {
+        hitLimit = true;
+        break;
+      }
+      const item = {
+        id: nextId++,
+        kind: 'video',
+        videoId: entry.videoId,
+        canonicalUrl: entry.canonicalUrl,
+        rawText: entry.rawText,
+        fallbackTitle: entry.fallbackTitle,
+        hasTimestampOrPart: entry.hasTimestampOrPart,
+        videoInfo: cached,
+        status: cached ? 'ready' : 'resolving',
+        error: '',
+        controller: null,
+      };
+      activeDraft.items.push(item);
+      if (!cached) toResolve.push(item);
+      added += 1;
+    }
+
+    if (added > 0) {
+      activeDraft.recipient = recipient;
+      refreshDraftError(activeDraft);
+      draft = activeDraft;
+      renderTray();
+      for (const item of toResolve) {
+        void resolveVideoItem(activeDraft, item);
+      }
+    }
+
+    if (hitLimit) {
+      showNotice(`单次最多附带 ${MAX_QUEUED_IMAGES} 个附件`);
+    } else if (skippedDuplicate > 0 && added === 0) {
+      showNotice('该视频已在待发送列表中');
+    }
+    return added > 0;
+  }
+
   function addImages(entries) {
     if (!entries.length) return false;
     if (draft?.sending) {
-      showNotice('当前图片正在发送，请稍候');
+      showNotice('当前附件正在发送，请稍候');
       return false;
     }
 
@@ -874,18 +1398,7 @@ export function createImagePaste({ findEditor, isVisible, classNameOf, cleanText
       return false;
     }
 
-    // 如果当前草稿属于另一个会话或账号，先清空再挂载新会话草稿。
-    if (draft && (draft.recipient.uid !== recipient.uid || draft.senderUid !== auth.uid)) {
-      clearDraft();
-    }
-
-    const activeDraft = draft || {
-      recipient,
-      senderUid: auth.uid,
-      items: [],
-      sending: false,
-      error: '',
-    };
+    const activeDraft = ensureDraftFor(auth, recipient);
 
     let added = 0;
     let firstError = '';
@@ -902,6 +1415,7 @@ export function createImagePaste({ findEditor, isVisible, classNameOf, cleanText
       }
       activeDraft.items.push({
         id: nextId++,
+        kind: 'image',
         file,
         imageType: validation.imageType,
         objectUrl: URL.createObjectURL(file),
@@ -914,13 +1428,17 @@ export function createImagePaste({ findEditor, isVisible, classNameOf, cleanText
 
     if (added > 0) {
       activeDraft.recipient = recipient;
-      activeDraft.error = '';
+      refreshDraftError(activeDraft);
       draft = activeDraft;
       renderTray();
     }
 
     if (hitLimit) {
-      showNotice(`单次最多附带 ${MAX_QUEUED_IMAGES} 张图片`);
+      showNotice(
+        activeDraft.items.some((item) => item.kind === 'video')
+          ? `单次最多附带 ${MAX_QUEUED_IMAGES} 个附件`
+          : `单次最多附带 ${MAX_QUEUED_IMAGES} 张图片`,
+      );
     } else if (firstError) {
       showNotice(added > 0 ? `部分图片未添加：${firstError}` : firstError);
     }
@@ -933,12 +1451,40 @@ export function createImagePaste({ findEditor, isVisible, classNameOf, cleanText
         (event.target !== editor && !editor.contains(event.target))) {
       return;
     }
-    const images = extractPastedImages(event.clipboardData);
-    if (!images.length) return;
+    if (features.image) {
+      const images = extractPastedImages(event.clipboardData);
+      if (images.length) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        addImages(images);
+        return;
+      }
+    }
+
+    if (!features.videoCard) return;
+
+    const rawText = event.clipboardData?.getData('text/plain') || event.clipboardData?.getData('Text') || '';
+    if (!rawText) return;
+    const videos = parsePastedVideoLinks(rawText);
+    if (!videos.length) return;
+
+    const auth = getAuth();
+    if (!auth) return;
+    if (!bindingState.loaded || bindingState.uid !== auth.uid) {
+      void refreshBindingState();
+      return;
+    }
+    if (!bindingState.bound) {
+      showNotice('私信视频卡片需先点击工具栏 Bili Plus 图标扫码绑定，本次已按纯文本粘贴', 3600);
+      return;
+    }
+
+    const recipient = resolveRecipient();
+    if (!recipient.ok) return;
 
     event.preventDefault();
     event.stopImmediatePropagation();
-    addImages(images);
+    addVideoCards(videos, auth, recipient);
   }
 
   function findNativeImageButton(target) {
@@ -981,6 +1527,7 @@ export function createImagePaste({ findEditor, isVisible, classNameOf, cleanText
   }
 
   function handleToolbarImageClick(event) {
+    if (!features.image) return;
     if (event.button !== 0) return;
     if (!findNativeImageButton(event.target)) return;
     // 仅在普通一对一私信中接管选图按钮；客服/群聊继续保留原站行为（例如客服视频上传）。
@@ -991,7 +1538,7 @@ export function createImagePaste({ findEditor, isVisible, classNameOf, cleanText
     event.stopImmediatePropagation();
 
     if (draft?.sending) {
-      showNotice('当前图片正在发送，请稍候');
+      showNotice('当前附件正在发送，请稍候');
       return;
     }
     if (!getAuth()) {
@@ -1009,11 +1556,26 @@ export function createImagePaste({ findEditor, isVisible, classNameOf, cleanText
     return Boolean(draft?.sending);
   }
 
+  function formatCountSummary(imageCount, videoCount) {
+    const parts = [];
+    if (imageCount > 0) parts.push(`${imageCount} 张图片`);
+    if (videoCount > 0) parts.push(`${videoCount} 张视频卡片`);
+    return parts.join('、');
+  }
+
   /**
    * 在触发发送（点击发送按钮或回车）时同步核对收件人与登录态，并锁定投递上下文。
    */
   function prepareSend() {
     if (!draft || !draft.items.length || draft.sending) return null;
+    if (draft.items.some((item) => item.status === 'resolving')) {
+      showNotice('视频信息解析中，请稍候');
+      return null;
+    }
+    if (draft.items.some((item) => item.status === 'resolve-failed')) {
+      showNotice('存在解析失败的视频，请先移除后再发送', 3200);
+      return null;
+    }
     const auth = getAuth();
     if (!auth || auth.uid !== draft.senderUid) {
       clearDraft();
@@ -1026,6 +1588,23 @@ export function createImagePaste({ findEditor, isVisible, classNameOf, cleanText
       showNotice('当前会话已切换，已取消发送');
       return null;
     }
+
+    const hasVideos = draft.items.some((item) => item.kind === 'video');
+    let buvid = '';
+    let ticket = '';
+    if (hasVideos) {
+      if (bindingState.loaded && bindingState.uid === auth.uid && !bindingState.bound) {
+        showNotice('视频卡片绑定已失效，请点击工具栏 Bili Plus 图标重新扫码绑定', 3600);
+        return null;
+      }
+      buvid = readCookie('buvid3');
+      ticket = readCookie('bili_ticket');
+      if (!buvid || !ticket) {
+        showNotice('网页会话信息不完整，请刷新页面后重试', 3600);
+        return null;
+      }
+    }
+
     const confirmedDraft = draft;
     closeLightbox();
     confirmedDraft.sending = true;
@@ -1037,21 +1616,74 @@ export function createImagePaste({ findEditor, isVisible, classNameOf, cleanText
       auth,
       recipientUid: confirmedDraft.recipient.uid,
       recipientName: confirmedDraft.recipient.name,
+      buvid,
+      ticket,
       queue,
     };
   }
 
   async function flushSend(job) {
     if (!job || draft !== job.draft) return;
-    const { auth, recipientUid, recipientName, queue } = job;
-    let sentCount = 0;
-    let uncertainCount = 0;
+    const { auth, recipientUid, recipientName, buvid, ticket, queue } = job;
+    let sentImages = 0;
+    let sentVideos = 0;
+    let uncertainImages = 0;
+    let uncertainVideos = 0;
+    let videoAuthFailed = false;
     const failedMessages = [];
 
     for (let index = 0; index < queue.length; index += 1) {
       const item = queue[index];
       if (draft !== job.draft) return;
-      if (sentCount > 0 || index > 0) await sleep(SEND_INTERVAL_MS);
+      if (index > 0) await sleep(SEND_INTERVAL_MS);
+
+      if (item.kind === 'video') {
+        if (videoAuthFailed) {
+          item.status = 'failed';
+          item.error = '视频卡片绑定已失效，请点击工具栏 Bili Plus 图标重新扫码绑定';
+          failedMessages.push(item.error);
+          renderTray();
+          continue;
+        }
+        item.status = 'sending';
+        item.error = '';
+        renderTray();
+        const result = await sendVideoCardMessage(auth, recipientUid, item.videoInfo, buvid, ticket);
+
+        if (result.success) {
+          sentVideos += 1;
+          const pos = job.draft.items.indexOf(item);
+          if (pos >= 0) job.draft.items.splice(pos, 1);
+          disposeItem(item);
+          renderTray();
+          continue;
+        }
+        if (result.uncertain) {
+          logger.warn('视频卡片投递结果未知', result.error);
+          uncertainVideos += 1;
+          const pos = job.draft.items.indexOf(item);
+          if (pos >= 0) job.draft.items.splice(pos, 1);
+          disposeItem(item);
+          renderTray();
+          continue;
+        }
+        if (result.authError) {
+          logger.warn('视频卡片绑定已失效', result.error);
+          videoAuthFailed = true;
+          if (bindingState.uid === auth.uid) bindingState.bound = false;
+          item.status = 'failed';
+          item.error = '视频卡片绑定已失效，请点击工具栏 Bili Plus 图标重新扫码绑定';
+          failedMessages.push(item.error);
+          renderTray();
+          continue;
+        }
+        logger.warn('视频卡片发送失败', result.error);
+        item.status = 'failed';
+        item.error = result.error || '视频卡片发送失败，请重试';
+        failedMessages.push(item.error);
+        renderTray();
+        continue;
+      }
 
       if (!item.uploaded) {
         item.status = 'uploading';
@@ -1074,20 +1706,20 @@ export function createImagePaste({ findEditor, isVisible, classNameOf, cleanText
       const result = await sendImageMessage(auth, recipientUid, item.uploaded);
 
       if (result.success) {
-        sentCount += 1;
+        sentImages += 1;
         const pos = job.draft.items.indexOf(item);
         if (pos >= 0) job.draft.items.splice(pos, 1);
-        revokeItem(item);
+        disposeItem(item);
         renderTray();
         continue;
       }
 
       if (result.uncertain) {
         logger.warn('图片投递结果未知', result.error);
-        uncertainCount += 1;
+        uncertainImages += 1;
         const pos = job.draft.items.indexOf(item);
         if (pos >= 0) job.draft.items.splice(pos, 1);
-        revokeItem(item);
+        disposeItem(item);
         renderTray();
         continue;
       }
@@ -1104,38 +1736,46 @@ export function createImagePaste({ findEditor, isVisible, classNameOf, cleanText
 
     const current = resolveRecipient();
     const stillSameSession = current.ok && current.uid === recipientUid;
+    const remainingImages = job.draft.items.filter((item) => item.kind === 'image').length;
+    const remainingVideos = job.draft.items.filter((item) => item.kind === 'video').length;
     const remainingFailed = job.draft.items.length;
+    const sentTotal = sentImages + sentVideos;
+    const uncertainTotal = uncertainImages + uncertainVideos;
 
     if (remainingFailed === 0) {
       clearDraft(stillSameSession);
-      if (uncertainCount > 0) {
-        const prefix = sentCount > 0 ? `已发送 ${sentCount} 张，` : '';
-        showNotice(`${prefix}${uncertainCount} 张向 ${recipientName} 发送的图片结果未知，请查看会话确认，避免重复发送`, 5000);
-      } else if (sentCount > 0) {
-        showNotice(
-          stillSameSession
-            ? (sentCount === 1 ? '图片已发送' : `已发送 ${sentCount} 张图片`)
-            : `已向 ${recipientName} 发送 ${sentCount} 张图片`,
-        );
+      if (uncertainTotal > 0) {
+        const prefix = sentTotal > 0 ? `已发送 ${formatCountSummary(sentImages, sentVideos)}，` : '';
+        showNotice(`${prefix}${formatCountSummary(uncertainImages, uncertainVideos)}向 ${recipientName} 投递结果未知，请查看会话确认，避免重复发送`, 5000);
+      } else if (sentTotal > 0) {
+        if (stillSameSession) {
+          if (sentImages === 1 && sentVideos === 0) showNotice('图片已发送');
+          else if (sentVideos === 1 && sentImages === 0) showNotice('视频卡片已发送');
+          else showNotice(`已发送 ${formatCountSummary(sentImages, sentVideos)}`);
+        } else {
+          showNotice(`已向 ${recipientName} 发送 ${formatCountSummary(sentImages, sentVideos)}`);
+        }
       }
       return;
     }
 
-    // 有明确失败的图片：如果还在原会话则保留失败项供重试；若已切走则清理草稿并提示。
+    // 有明确失败的附件：如果还在原会话则保留失败项供重试；若已切走则清理草稿并提示。
     const firstFailure = failedMessages[0] || '请重试';
     if (stillSameSession) {
-      job.draft.error = `${remainingFailed} 张图片发送失败（${firstFailure}），点击「发送」或按回车可重试`;
+      job.draft.error = videoAuthFailed && remainingImages === 0
+        ? '视频卡片绑定已失效，请点击工具栏 Bili Plus 图标重新扫码绑定'
+        : `${formatCountSummary(remainingImages, remainingVideos)}发送失败（${firstFailure}），点击「发送」或按回车可重试`;
       renderTray();
-      if (uncertainCount > 0) {
-        showNotice(`${uncertainCount} 张图片结果未知，请查看会话确认，避免重复发送`, 5000);
+      if (uncertainTotal > 0) {
+        showNotice(`${formatCountSummary(uncertainImages, uncertainVideos)}结果未知，请查看会话确认，避免重复发送`, 5000);
       }
     } else {
       clearDraft();
       const parts = [];
-      if (sentCount > 0) parts.push(`成功 ${sentCount} 张`);
-      parts.push(`失败 ${remainingFailed} 张（${firstFailure}）`);
-      if (uncertainCount > 0) parts.push(`${uncertainCount} 张结果未知请查看会话`);
-      showNotice(`向 ${recipientName} 发送图片：${parts.join('，')}`, 5000);
+      if (sentTotal > 0) parts.push(`成功 ${formatCountSummary(sentImages, sentVideos)}`);
+      parts.push(`失败 ${formatCountSummary(remainingImages, remainingVideos)}（${firstFailure}）`);
+      if (uncertainTotal > 0) parts.push(`${formatCountSummary(uncertainImages, uncertainVideos)}结果未知请查看会话`);
+      showNotice(`向 ${recipientName} 发送附件：${parts.join('，')}`, 5000);
     }
   }
 
@@ -1184,6 +1824,11 @@ export function createImagePaste({ findEditor, isVisible, classNameOf, cleanText
     document.addEventListener('keydown', handleKeyDown, true);
     window.addEventListener('hashchange', sync);
     window.addEventListener('popstate', sync);
+    window.addEventListener('focus', () => { void refreshFeatureState(); });
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) void refreshFeatureState();
+    });
+    if (features.videoCard) void refreshBindingState();
   }
 
   return {
@@ -1193,5 +1838,8 @@ export function createImagePaste({ findEditor, isVisible, classNameOf, cleanText
     isSending,
     prepareSend,
     flushSend,
+    refreshBindingState,
+    setBindingState,
+    setFeatures,
   };
 }

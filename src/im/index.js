@@ -1,4 +1,5 @@
-import { getSettings } from '../shared/client.js';
+import { getAuth } from '../shared/auth.js';
+import { CHANNEL, getSettings } from '../shared/client.js';
 import { createLogger } from '../shared/logger.js';
 import {
   createImagePaste,
@@ -10,11 +11,23 @@ import {
 const logger = createLogger('私信');
 
 (async function biliWebImPlus() {
+  if (chrome.runtime?.onMessage?.addListener) {
+    chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+      if (sender.id !== chrome.runtime.id || message?.channel !== CHANNEL) return false;
+      if (message.type !== 'popup.detectTab') return false;
+      sendResponse({ ok: true, data: { tab: 'im' } });
+      return false;
+    });
+  }
+
   const settings = await getSettings().catch((error) => {
     logger.warn('设置加载失败', error);
     return null;
   });
-  if (!settings?.imEnabled) return;
+  const quoteEnabled = Boolean(settings?.imQuoteEnabled);
+  const imageEnabled = Boolean(settings?.imImageEnabled);
+  const videoCardEnabled = Boolean(settings?.imVideoCardEnabled);
+  if (!quoteEnabled && !imageEnabled && !videoCardEnabled) return;
 
   const CONFIG = Object.freeze({
     maxQuoteLength: 20,
@@ -510,6 +523,8 @@ const logger = createLogger('私信');
     classNameOf,
     cleanText,
     showNotice,
+    imageEnabled,
+    videoCardEnabled,
   });
 
   function applyQuote(message) {
@@ -593,9 +608,11 @@ const logger = createLogger('私信');
     state.scanQueued = true;
     window.setTimeout(() => {
       state.scanQueued = false;
-      ensureQuoteAction();
-      enhanceQuotedMessages();
-      if (state.activeQuote) renderQuoteBanner();
+      if (quoteEnabled) {
+        ensureQuoteAction();
+        enhanceQuotedMessages();
+        if (state.activeQuote) renderQuoteBanner();
+      }
       imagePaste.sync();
     }, 0);
   }
@@ -654,7 +671,7 @@ const logger = createLogger('私信');
     if (imagePaste.isSending()) {
       event.preventDefault();
       event.stopImmediatePropagation();
-      showNotice('当前图片正在发送，请稍候');
+      showNotice('当前附件正在发送，请稍候');
       return;
     }
     const hasText = editorHasContent(editor);
@@ -940,33 +957,36 @@ const logger = createLogger('私信');
   function install() {
     installStyles();
 
-    document.addEventListener('contextmenu', (event) => {
-      const message = findMessageElement(event.target);
-      state.lastContextMessage = message ? extractMessage(message) : null;
-      state.lastContextAt = state.lastContextMessage ? Date.now() : 0;
-      state.contextPoint = state.lastContextMessage ? { x: event.clientX, y: event.clientY } : null;
-      queueScan();
-    }, true);
+    if (quoteEnabled) {
+      document.addEventListener('contextmenu', (event) => {
+        const message = findMessageElement(event.target);
+        state.lastContextMessage = message ? extractMessage(message) : null;
+        state.lastContextAt = state.lastContextMessage ? Date.now() : 0;
+        state.contextPoint = state.lastContextMessage ? { x: event.clientX, y: event.clientY } : null;
+        queueScan();
+      }, true);
 
-    document.addEventListener('pointerdown', (event) => {
-      if (event.target instanceof Element && event.target.closest(QUOTE_ACTION_SELECTOR)) return;
-      if (event.target instanceof Element && event.target.closest(QUOTE_BANNER_SELECTOR)) return;
-      if (event.target instanceof Element && event.target.closest(IMAGE_TRAY_SELECTOR)) return;
-      if (event.target instanceof Element && event.target.closest(IMAGE_LIGHTBOX_SELECTOR)) return;
-      if (!(event.target instanceof Element) || !event.target.closest(MESSAGE_SELECTOR)) {
-        state.lastContextMessage = null;
-        state.lastContextAt = 0;
-        state.contextPoint = null;
-      }
-    }, true);
+      document.addEventListener('pointerdown', (event) => {
+        if (event.target instanceof Element && event.target.closest(QUOTE_ACTION_SELECTOR)) return;
+        if (event.target instanceof Element && event.target.closest(QUOTE_BANNER_SELECTOR)) return;
+        if (event.target instanceof Element && event.target.closest(IMAGE_TRAY_SELECTOR)) return;
+        if (event.target instanceof Element && event.target.closest(IMAGE_LIGHTBOX_SELECTOR)) return;
+        if (!(event.target instanceof Element) || !event.target.closest(MESSAGE_SELECTOR)) {
+          state.lastContextMessage = null;
+          state.lastContextAt = 0;
+          state.contextPoint = null;
+        }
+      }, true);
+
+      document.addEventListener('click', locateQuoteOnClick);
+      document.addEventListener('keydown', cancelQuoteWithBackspace, true);
+      window.addEventListener('hashchange', () => {
+        if (state.activeQuote && state.quoteLocation !== location.href) clearQuote();
+      });
+    }
 
     document.addEventListener('click', prepareSend, true);
-    document.addEventListener('click', locateQuoteOnClick);
     document.addEventListener('keydown', prepareSendShortcut, true);
-    document.addEventListener('keydown', cancelQuoteWithBackspace, true);
-    window.addEventListener('hashchange', () => {
-      if (state.activeQuote && state.quoteLocation !== location.href) clearQuote();
-    });
     imagePaste.install();
 
     state.observer = new MutationObserver(queueScan);
@@ -974,7 +994,39 @@ const logger = createLogger('私信');
     queueScan();
   }
 
+  function handlePopup(type, payload) {
+    if (type === 'im.stateUpdated') {
+      if (payload?.settings) {
+        imagePaste.setFeatures({
+          image: payload.settings.imImageEnabled,
+          videoCard: payload.settings.imVideoCardEnabled,
+        });
+      }
+      if (typeof payload?.bound === 'boolean') {
+        const auth = getAuth();
+        if (auth) imagePaste.setBindingState(auth.uid, { bound: payload.bound });
+      }
+      return { ok: true };
+    }
+    throw new Error('操作不受支持');
+  }
+
+  function installPopupListener() {
+    if (!chrome.runtime?.onMessage?.addListener) return;
+    chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+      if (sender.id !== chrome.runtime.id || message?.channel !== CHANNEL) return false;
+      if (message.type !== 'im.stateUpdated') return false;
+      try {
+        sendResponse({ ok: true, data: handlePopup(message.type, message.payload) });
+      } catch (error) {
+        sendResponse({ ok: false, error: error.message });
+      }
+      return false;
+    });
+  }
+
   function start() {
+    installPopupListener();
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', install, { once: true });
     } else {

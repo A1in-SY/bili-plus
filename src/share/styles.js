@@ -326,9 +326,4 @@ export const shareStyles = `
   border: 1px solid #f9e2b3;
 }
 .card-settings .qr-box canvas { display: block; margin: 0 auto; max-width: 100%; }
-.overlay[data-binding-only] .user-list,
-.overlay[data-binding-only] .search-bar,
-.overlay[data-binding-only] .card-bar,
-.overlay[data-binding-only] .message-input,
-.overlay[data-binding-only] .send-btn { display: none; }
 `;

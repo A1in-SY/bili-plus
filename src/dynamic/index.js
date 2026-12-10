@@ -1,4 +1,4 @@
-import { getSettings } from '../shared/client.js';
+import { CHANNEL, getSettings } from '../shared/client.js';
 import { createLogger } from '../shared/logger.js';
 import { isLotteryResult } from './match.js';
 import './dynamic.css';
@@ -161,6 +161,15 @@ function watchLists() {
   window.navigation?.addEventListener('currententrychange', schedule);
   window.addEventListener('popstate', schedule);
   flush();
+}
+
+if (chrome.runtime?.onMessage?.addListener) {
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (sender.id !== chrome.runtime.id || message?.channel !== CHANNEL) return false;
+    if (message.type !== 'popup.detectTab') return false;
+    sendResponse({ ok: true, data: { tab: 'dynamic' } });
+    return false;
+  });
 }
 
 void getSettings().then(({ lotteryResultEnabled }) => {

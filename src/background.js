@@ -8,6 +8,7 @@ const videoOrigin = 'https://www.bilibili.com';
 const messageOrigin = 'https://message.bilibili.com';
 const popupUrl = chrome.runtime.getURL('popup.html');
 const subtitlePaths = new Set(['/x/web-interface/view', '/x/web-interface/nav', '/x/player/wbi/v2']);
+const imShareTypes = new Set(['share.state', 'share.sendCard']);
 const qrFlows = new Map();
 const writeQueue = new Map();
 const settingsKey = 'settings';
@@ -119,11 +120,53 @@ async function setCardMode(uid, enabled) {
   if (typeof enabled !== 'boolean') throw new Error('发送模式无效。');
   return serializeWrite(shareKey(uid), async () => {
     const { state } = await getAccount(uid);
-    if (enabled && !state.bound) throw new Error('请先扫码绑定视频卡片模式。');
+    if (enabled && !state.bound) throw new Error('请先扫码绑定视频卡片授权。');
     state.cardMode = enabled;
     await saveShareState(uid, state);
     return state;
   });
+}
+
+async function unbindCard(uid) {
+  return serializeWrite(shareKey(uid), async () => {
+    await chrome.storage.local.remove(cardKey(uid));
+    const { state } = await getAccount(uid);
+    state.cardMode = false;
+    await saveShareState(uid, state);
+    return state;
+  });
+}
+
+async function getCurrentBiliAccount() {
+  let response;
+  try {
+    response = await fetch('https://api.bilibili.com/x/web-interface/nav', {
+      credentials: 'include',
+      redirect: 'error',
+      signal: AbortSignal.timeout(10000),
+    });
+  } catch {
+    throw new Error('网络异常，无法检测 B 站登录状态。');
+  }
+  if (!response.ok) throw new Error(`检测登录态失败（HTTP ${response.status}）。`);
+  let json;
+  try {
+    json = await response.json();
+  } catch {
+    throw new Error('登录态响应异常，请重试。');
+  }
+  const data = json?.data;
+  if (json?.code === 0 && data?.isLogin && isUid(data.mid)) {
+    return {
+      loggedIn: true,
+      uid: String(data.mid),
+      uname: typeof data.uname === 'string' ? data.uname : '',
+    };
+  }
+  if (json?.code === -101 || data?.isLogin === false) {
+    return { loggedIn: false, uid: '', uname: '' };
+  }
+  throw new Error(json?.message || '检测登录态失败，请重试。');
 }
 
 async function updateHistory(uid, targets) {
@@ -150,21 +193,7 @@ async function updateHistory(uid, targets) {
   });
 }
 
-function requestTvFromVideo(sender, action, body) {
-  // Passport accepts the video page origin. The isolated content script uses its normal Fetch origin.
-  return chrome.tabs.sendMessage(sender.tab.id, {
-    channel: CHANNEL,
-    type: 'share.tvRequest',
-    payload: { action, body },
-  }, { documentId: sender.documentId }).then((response) => {
-    if (!response?.ok) throw new Error('扫码网络请求失败');
-    return response.data;
-  }, () => {
-    throw new Error('视频页不可用，请刷新后重试');
-  });
-}
-
-async function startQr(uid, owner, sender) {
+async function startQr(uid, owner) {
   const now = Date.now();
   for (const [key, flow] of qrFlows) {
     if (flow.expiresAt <= now) qrFlows.delete(key);
@@ -172,7 +201,7 @@ async function startQr(uid, owner, sender) {
   const flow = { uid, sessionId: crypto.randomUUID(), expiresAt: now + 120000 };
   qrFlows.set(owner, flow);
   try {
-    const login = await startTvLogin((action, body) => requestTvFromVideo(sender, action, body));
+    const login = await startTvLogin();
     if (qrFlows.get(owner) !== flow) throw new Error('扫码流程已结束。');
     flow.login = login;
     return { sessionId: flow.sessionId, url: login.url };
@@ -182,7 +211,7 @@ async function startQr(uid, owner, sender) {
   }
 }
 
-async function pollQr(uid, owner, sessionId, sender) {
+async function pollQr(uid, owner, sessionId) {
   const flow = qrFlows.get(owner);
   if (!flow?.login || flow.uid !== uid || flow.sessionId !== sessionId || flow.expiresAt <= Date.now()) {
     return { status: 'failed', error: '二维码已失效，请重新扫码。' };
@@ -190,7 +219,7 @@ async function pollQr(uid, owner, sessionId, sender) {
   if (flow.polling) return { status: 'pending' };
   flow.polling = true;
   try {
-    const binding = await pollTvLogin(flow.login, (action, body) => requestTvFromVideo(sender, action, body));
+    const binding = await pollTvLogin(flow.login);
     if (qrFlows.get(owner) !== flow || flow.expiresAt <= Date.now()) {
       return { status: 'failed', error: '二维码已失效，请重新扫码。' };
     }
@@ -210,6 +239,12 @@ async function pollQr(uid, owner, sessionId, sender) {
   } finally {
     flow.polling = false;
   }
+}
+
+function cancelQr(uid, owner, sessionId) {
+  const flow = qrFlows.get(owner);
+  if (flow?.uid === uid && flow.sessionId === sessionId) qrFlows.delete(owner);
+  return null;
 }
 
 async function shareCard(uid, payload) {
@@ -242,26 +277,62 @@ async function shareCard(uid, payload) {
   return result;
 }
 
-async function handleShare(type, payload, sender) {
+async function handlePopupCard(type, payload) {
+  if (type === 'card.status') {
+    const user = await getCurrentBiliAccount();
+    if (!user.loggedIn) {
+      return { loggedIn: false, uid: '', uname: '', bound: false, cardMode: false };
+    }
+    const { state } = await getAccount(user.uid);
+    return {
+      loggedIn: true,
+      uid: user.uid,
+      uname: user.uname,
+      bound: state.bound,
+      cardMode: state.cardMode,
+    };
+  }
+  if (!isUid(payload?.uid)) throw new Error('请先登录 B 站。');
+  const uid = String(payload.uid);
+  switch (type) {
+    case 'card.setMode': {
+      const state = await setCardMode(uid, payload.enabled);
+      return { bound: state.bound, cardMode: state.cardMode };
+    }
+    case 'card.unbind': {
+      const state = await unbindCard(uid);
+      return { bound: state.bound, cardMode: state.cardMode };
+    }
+    case 'card.qrStart':
+      return startQr(uid, 'popup');
+    case 'card.qrPoll':
+      return pollQr(uid, 'popup', payload.sessionId);
+    case 'card.qrCancel':
+      return cancelQr(uid, 'popup', payload.sessionId);
+    default:
+      throw new Error('卡片授权操作无效。');
+  }
+}
+
+async function handleShare(type, payload, sender, scope) {
   if (!isUid(payload?.uid)) throw new Error('请先登录 B 站。');
   const uid = String(payload.uid);
   const owner = `${sender.tab.id}/${sender.documentId}`;
   switch (type) {
-    case 'share.state':
-      return (await getAccount(uid)).state;
+    case 'share.state': {
+      const { state } = await getAccount(uid);
+      return scope === 'im' ? { bound: state.bound } : state;
+    }
     case 'share.setCardMode':
       return setCardMode(uid, payload.enabled);
     case 'share.updateHistory':
       return updateHistory(uid, payload.targets);
     case 'share.qrStart':
-      return startQr(uid, owner, sender);
+      return startQr(uid, owner);
     case 'share.qrPoll':
-      return pollQr(uid, owner, payload.sessionId, sender);
-    case 'share.qrCancel': {
-      const flow = qrFlows.get(owner);
-      if (flow?.uid === uid && flow.sessionId === payload.sessionId) qrFlows.delete(owner);
-      return null;
-    }
+      return pollQr(uid, owner, payload.sessionId);
+    case 'share.qrCancel':
+      return cancelQr(uid, owner, payload.sessionId);
     case 'share.sendCard':
       return shareCard(uid, payload);
     default:
@@ -275,11 +346,13 @@ async function handleMessage({ type, payload }, sender) {
   await trustedStorage;
   if (type === 'settings.get') return readSettings();
   if (scope === 'popup' && type === 'settings.set') return setSetting(payload);
+  if (scope === 'popup' && type.startsWith('card.')) return handlePopupCard(type, payload);
   if (scope === 'video' || scope === 'list') {
     if (type === 'subtitle.page') return getSubtitlePage(payload, sender);
     if (type === 'subtitle.fetch') return fetchSubtitle(payload);
   }
-  if (scope === 'video' && type.startsWith('share.')) return handleShare(type, payload, sender);
+  if (scope === 'video' && type.startsWith('share.')) return handleShare(type, payload, sender, scope);
+  if (scope === 'im' && imShareTypes.has(type)) return handleShare(type, payload, sender, scope);
   throw new Error('当前页面无法访问该操作。');
 }
 

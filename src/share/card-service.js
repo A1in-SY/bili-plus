@@ -1,6 +1,7 @@
 import { md5 } from '../subtitle/md5.js';
 
 export const CARD_ENDPOINT = 'https://grpc.biliapi.net/bilibili.im.interface.v1.ImInterface/SendMsg';
+export const TV_LOGIN_PREFIX = 'https://passport.bilibili.com/x/passport-tv-login/qrcode/';
 const AUTH_ERRORS = new Set(['-101', '-400', '-401', '-403', '-663']);
 const UNCONFIRMED_GRPC_ERRORS = new Set(['1', '2', '4', '13', '14', '15']);
 const TV_CLIENTS = [
@@ -8,6 +9,7 @@ const TV_CLIENTS = [
   { key: '27eb53fc9058f8c3', secret: 'c2ed53a74eeefe3cf99fbd01d8c9c375' },
 ];
 const RULE_ID = 1;
+const TV_RULE_ID = 2;
 const encoder = new TextEncoder();
 const DEVICE_FINGERPRINT = 'b28f430ef249e556dbe1da9587ff4934';
 
@@ -154,7 +156,7 @@ async function readCardResult(response) {
 }
 
 export async function sendCard({ uid, receiverId, videoInfo, buvid, ticket }, binding) {
-  if (!buvid || !ticket) return { success: false, error: '网页会话信息不完整，请刷新视频页' };
+  if (!buvid || !ticket) return { success: false, error: '网页会话信息不完整，请刷新页面后重试' };
 
   let body;
   try {
@@ -185,6 +187,85 @@ export async function sendCard({ uid, receiverId, videoInfo, buvid, ticket }, bi
   }
 }
 
+let tvHeaderRule;
+function installTvHeaders() {
+  // Passport rejects chrome-extension:// Origin with HTTP 412; stripping Origin keeps TV login page-independent.
+  tvHeaderRule ??= chrome.declarativeNetRequest.updateSessionRules({
+    removeRuleIds: [TV_RULE_ID],
+    addRules: [{
+      id: TV_RULE_ID,
+      priority: 1,
+      action: {
+        type: 'modifyHeaders',
+        requestHeaders: [
+          { header: 'origin', operation: 'remove' },
+        ],
+      },
+      condition: {
+        urlFilter: `|${TV_LOGIN_PREFIX}`,
+        initiatorDomains: [chrome.runtime.id],
+        requestMethods: ['post'],
+        resourceTypes: ['xmlhttprequest'],
+      },
+    }],
+  }).catch((error) => {
+    tvHeaderRule = undefined;
+    throw error;
+  });
+  return tvHeaderRule;
+}
+
+function readTvAccount(value) {
+  return {
+    mid: typeof value?.mid === 'string' || typeof value?.mid === 'number' ? value.mid : null,
+    access_token: typeof value?.access_token === 'string' ? value.access_token : null,
+  };
+}
+
+function readTvResponse(text, action) {
+  let json;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!Number.isInteger(json?.code)) return null;
+  const { code, data } = json;
+  if (code !== 0 || !data || typeof data !== 'object') return { code };
+  if (action === 'auth_code') {
+    return {
+      code,
+      data: {
+        auth_code: typeof data.auth_code === 'string' ? data.auth_code : null,
+        url: typeof data.url === 'string' ? data.url : null,
+      },
+    };
+  }
+  return { code, data: { ...readTvAccount(data), token_info: readTvAccount(data.token_info) } };
+}
+
+export async function requestTvLogin(action, body) {
+  if ((action !== 'auth_code' && action !== 'poll') || typeof body !== 'string' || !body || body.length > 4096) {
+    throw new Error('扫码请求无效。');
+  }
+  await installTvHeaders();
+  let response;
+  let text;
+  try {
+    response = await fetch(TV_LOGIN_PREFIX + action, {
+      method: 'POST',
+      body: new URLSearchParams(body),
+      credentials: 'omit',
+      redirect: 'error',
+      signal: AbortSignal.timeout(10000),
+    });
+    text = await response.text();
+  } catch {
+    throw new Error('扫码网络请求失败，请重试。');
+  }
+  return { status: response.status, body: readTvResponse(text, action) };
+}
+
 async function postTv(request, action, client, parameters) {
   const fields = {
     ...parameters,
@@ -202,7 +283,7 @@ async function postTv(request, action, client, parameters) {
   return body;
 }
 
-export async function startTvLogin(request) {
+export async function startTvLogin(request = requestTvLogin) {
   let failure;
   for (const client of TV_CLIENTS) {
     try {
@@ -219,7 +300,7 @@ export async function startTvLogin(request) {
   throw new Error(`获取二维码失败（${failure}），请重试。`);
 }
 
-export async function pollTvLogin({ client, code }, request) {
+export async function pollTvLogin({ client, code }, request = requestTvLogin) {
   const result = await postTv(request, 'poll', client, { auth_code: code });
   const data = result?.data || {};
   const accessKey = data.access_token || data.token_info?.access_token;

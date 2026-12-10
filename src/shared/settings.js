@@ -1,16 +1,26 @@
 export const DEFAULT_SETTINGS = Object.freeze({
   subtitleEnabled: true,
-  imEnabled: true,
+  imQuoteEnabled: true,
+  imImageEnabled: true,
+  imVideoCardEnabled: true,
   shareEnabled: true,
   lotteryResultEnabled: true,
 });
 
+const LEGACY_IM_KEYS = new Set(['imQuoteEnabled', 'imImageEnabled', 'imVideoCardEnabled']);
+
+export function resolveSettings(stored) {
+  const legacyIm = typeof stored?.imEnabled === 'boolean' ? stored.imEnabled : undefined;
+  return Object.fromEntries(
+    Object.entries(DEFAULT_SETTINGS).map(([name, defaultValue]) => {
+      if (typeof stored?.[name] === 'boolean') return [name, stored[name]];
+      if (LEGACY_IM_KEYS.has(name) && legacyIm !== undefined) return [name, legacyIm];
+      return [name, defaultValue];
+    }),
+  );
+}
+
 export async function readSettings() {
   const { settings } = await chrome.storage.local.get('settings');
-  return Object.fromEntries(
-    Object.entries(DEFAULT_SETTINGS).map(([name, defaultValue]) => [
-      name,
-      typeof settings?.[name] === 'boolean' ? settings[name] : defaultValue,
-    ]),
-  );
+  return resolveSettings(settings);
 }

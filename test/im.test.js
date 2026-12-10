@@ -113,12 +113,20 @@ test('私信引用使用原发送流程、还原草稿并支持关闭', async (t
 
   const popup = await context.newPage();
   await popup.goto(`chrome-extension://${extensionId}/popup.html`);
-  await popup.waitForFunction(() => document.getElementById('im-enabled').checked);
-  await popup.locator('#im-enabled').uncheck();
-  await popup.waitForFunction(async () => (await chrome.storage.local.get('settings')).settings?.imEnabled === false);
+  await popup.locator('#tab-im').click();
+  await popup.waitForFunction(() => document.getElementById('im-quote-enabled').checked);
+  await popup.locator('#im-quote-enabled').uncheck();
+  await popup.waitForFunction(async () => (await chrome.storage.local.get('settings')).settings?.imQuoteEnabled === false);
   await page.reload();
   await textMessage.click({ button: 'right' });
   assert.deepEqual(await page.locator('#menu button').allTextContents(), ['撤回', '删除']);
+  await popup.locator('#im-image-enabled').uncheck();
+  await popup.locator('#im-video-card-enabled').uncheck();
+  await popup.waitForFunction(async () => {
+    const s = (await chrome.storage.local.get('settings')).settings;
+    return s?.imImageEnabled === false && s?.imVideoCardEnabled === false;
+  });
+  await page.reload();
   assert.equal(await page.locator('#bili-im-plus-styles').count(), 0);
 });
 
@@ -341,4 +349,123 @@ test('私信多图粘贴托盘支持与文字混排拆分发送、单图移除�
   assert.match(await notice.textContent(), /结果未知|查看会话/);
   assert.equal(sends.length, 3);
   assert.equal(sends[2].form['msg[receiver_id]'], '1002');
+});
+
+test('私信视频卡片由独立开关控制，识别视频文案并与文字拆分发送', async (t) => {
+  const extension = await launchExtension(t);
+  if (!extension) return;
+  const { context, worker, extensionId } = extension;
+  const fixture = await readFile(new URL('./im-fixture.html', import.meta.url), 'utf8');
+  const cors = {
+    'access-control-allow-origin': 'https://message.bilibili.com',
+    'access-control-allow-credentials': 'true',
+  };
+
+  await context.addCookies([
+    { name: 'DedeUserID', value: '9001', url: 'https://message.bilibili.com/' },
+    { name: 'bili_jct', value: 'im-csrf', url: 'https://message.bilibili.com/' },
+    { name: 'buvid3', value: 'buvid-fixture', url: 'https://message.bilibili.com/' },
+    { name: 'bili_ticket', value: 'ticket-fixture', url: 'https://message.bilibili.com/' },
+  ]);
+  await context.route('https://message.bilibili.com/**', (route) => route.fulfill({
+    contentType: 'text/html; charset=utf-8',
+    body: fixture,
+  }));
+
+  await context.route('https://api.bilibili.com/**', (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/x/web-interface/view') {
+      const bvid = url.searchParams.get('bvid');
+      if (bvid === 'BV128Ciz6EZZ') {
+        return route.fulfill({
+          headers: cors,
+          json: {
+            code: 0,
+            data: {
+              aid: 117755420410719,
+              bvid: 'BV128Ciz6EZZ',
+              title: '【明日方舟】摆完挂机全关卡攻略',
+              pic: 'http://i1.hdslb.com/bfs/archive/fixture.jpg',
+              owner: { name: '魔法Zc目录' },
+              duration: 722,
+            },
+          },
+        });
+      }
+      return route.fulfill({ headers: cors, json: { code: -404, message: '啥都木有' } });
+    }
+    return route.fulfill({ headers: cors, json: { code: 0, data: {} } });
+  });
+
+  await worker.evaluate(async () => {
+    // 视频页 cardMode 为 false，仅绑定账号即可由私信独立开关 imVideoCardEnabled 控制。
+    await chrome.storage.local.set({
+      'share:9001': { recentSends: [], combo: null, cardMode: false },
+      'card:9001': { accountId: '9001', accessKey: 'fixture-key', deviceId: 'dev-1' },
+    });
+    globalThis.imCardCalls = [];
+    globalThis.fetch = async (url, options) => {
+      if (url.startsWith('https://grpc.biliapi.net/')) {
+        globalThis.imCardCalls.push({
+          url,
+          mid: options.headers['x-bili-mid'],
+          buvid: options.headers.buvid,
+          ticket: options.headers['x-bili-ticket'],
+          bodyText: new TextDecoder().decode(options.body),
+        });
+        return new Response(null, { headers: { 'bili-status-code': '0' } });
+      }
+      return Response.json({ code: 0 });
+    };
+  });
+
+  const page = await context.newPage();
+  await page.goto('https://message.bilibili.com/#/whisper/mid1001');
+  await page.locator('#bili-im-plus-styles').waitFor({ state: 'attached' });
+  await page.waitForTimeout(80);
+
+  const editor = page.locator('.content-input');
+  const tray = page.locator(imageTray);
+  const videoItem = tray.locator('.bili-im-plus-video-item');
+  const shareText = '【【明日方舟】摆完挂机全关卡攻略】 https://www.bilibili.com/video/BV128Ciz6EZZ/?share_source=copy_web';
+
+  // 混排文本（方案 A）不拦截
+  await dispatchTextPaste(editor, '强烈推荐 https://www.bilibili.com/video/BV128Ciz6EZZ');
+  assert.equal(await editor.innerText(), '强烈推荐 https://www.bilibili.com/video/BV128Ciz6EZZ');
+  assert.equal(await tray.count(), 0);
+
+  // 输入文字草稿再粘贴分享文案 -> 识别为视频卡且保留草稿，卡片上无「纯文本」按钮
+  await editor.fill('快看这个攻略');
+  await dispatchTextPaste(editor, shareText);
+  await videoItem.waitFor();
+  await page.waitForFunction(() => document.querySelector('.bili-im-plus-video-item')?.dataset.status === 'ready');
+  assert.equal(await editor.innerText(), '快看这个攻略');
+  assert.equal(await videoItem.locator('.bili-im-plus-video-plain').count(), 0);
+  assert.match(await videoItem.locator('.bili-im-plus-video-meta').textContent(), /魔法Zc目录/);
+
+  await page.locator('#send').click();
+  await tray.waitFor({ state: 'detached' });
+
+  assert.equal(await page.locator('body').getAttribute('data-last-sent'), '快看这个攻略');
+  const cardCalls = await worker.evaluate(() => globalThis.imCardCalls);
+  assert.equal(cardCalls.length, 1);
+  assert.equal(cardCalls[0].mid, '9001');
+  assert.equal(cardCalls[0].buvid, 'buvid-fixture');
+  assert.equal(cardCalls[0].ticket, 'ticket-fixture');
+  assert.match(cardCalls[0].bodyText, /"id":117755420410719/);
+  assert.match(cardCalls[0].bodyText, /"source":5/);
+
+  // 关闭「粘贴视频卡片」开关后，再粘贴视频文案保持纯文本
+  const popup = await context.newPage();
+  await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+  await popup.locator('#tab-im').click();
+  await popup.waitForFunction(() => document.getElementById('im-video-card-enabled').checked);
+  await popup.locator('#im-video-card-enabled').uncheck();
+  await popup.waitForFunction(async () => (await chrome.storage.local.get('settings')).settings?.imVideoCardEnabled === false);
+  await page.bringToFront();
+  await page.reload();
+  await page.locator('#bili-im-plus-styles').waitFor({ state: 'attached' });
+  await dispatchTextPaste(editor, shareText);
+  assert.equal(await editor.innerText(), shareText);
+  assert.equal(await tray.count(), 0);
 });

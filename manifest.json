@@ -8,6 +8,7 @@
   "host_permissions": [
     "https://www.bilibili.com/*",
     "https://api.bilibili.com/*",
+    "https://passport.bilibili.com/*",
     "https://*.hdslb.com/*",
     "https://grpc.biliapi.net/*"
   ],

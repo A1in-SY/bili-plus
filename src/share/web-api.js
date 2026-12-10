@@ -1,55 +1,5 @@
 const API_IM = 'https://api.vc.bilibili.com';
 const API_BILI = 'https://api.bilibili.com';
-const TV_LOGIN = 'https://passport.bilibili.com/x/passport-tv-login/qrcode/';
-
-function readTvAccount(value) {
-  return {
-    mid: typeof value?.mid === 'string' || typeof value?.mid === 'number' ? value.mid : null,
-    access_token: typeof value?.access_token === 'string' ? value.access_token : null,
-  };
-}
-
-function readTvResponse(text, action) {
-  let json;
-  try {
-    json = JSON.parse(text);
-  } catch {
-    // HTTP errors may return an empty body or a non-JSON response.
-    return null;
-  }
-  if (!Number.isInteger(json?.code)) return null;
-  const { code, data } = json;
-  if (code !== 0 || !data || typeof data !== 'object') return { code };
-  if (action === 'auth_code') {
-    return { code, data: {
-      auth_code: typeof data.auth_code === 'string' ? data.auth_code : null,
-      url: typeof data.url === 'string' ? data.url : null,
-    } };
-  }
-  return { code, data: { ...readTvAccount(data), token_info: readTvAccount(data.token_info) } };
-}
-
-export async function requestTvLogin({ action, body } = {}) {
-  if ((action !== 'auth_code' && action !== 'poll') || typeof body !== 'string' || !body || body.length > 4096) {
-    throw new Error('扫码请求无效。');
-  }
-  let response;
-  let text;
-  try {
-    // Passport expects the video page's HTTPS origin for these requests.
-    response = await fetch(TV_LOGIN + action, {
-      method: 'POST',
-      body: new URLSearchParams(body),
-      credentials: 'omit',
-      redirect: 'error',
-      signal: AbortSignal.timeout(10000),
-    });
-    text = await response.text();
-  } catch {
-    throw new Error('扫码网络请求失败，请重试。');
-  }
-  return { status: response.status, body: readTvResponse(text, action) };
-}
 
 export { getAuth, readCookie } from '../shared/auth.js';
 

@@ -4,7 +4,7 @@ import { createLogger } from '../shared/logger.js';
 import { shareStyles } from './styles.js';
 import { getVideoId, readVideoInfo } from './video-info.js';
 import {
-  getAuth, getFollowings, getRecentContacts, getUserCards, readCookie, requestTvLogin, sendText,
+  getAuth, getFollowings, getRecentContacts, getUserCards, readCookie, sendText,
 } from './web-api.js';
 
 const MAX_SELECTED = 10;
@@ -13,7 +13,6 @@ const AUTO_CLOSE_DELAY = 2000;
 const AUTO_CLOSE_NOTICE_DELAY = 2800;
 const PANEL_SELECTOR = '.video-share-dropdown';
 const ENTRY_SELECTOR = '[data-bili-plus-whisper]';
-const POPUP_TYPES = new Set(['share.popupStatus', 'share.popupSetMode', 'share.popupBind']);
 const settings = getSettings();
 const logger = createLogger('私信分享');
 let activeModal;
@@ -80,18 +79,17 @@ function renderCardControls(modal) {
   if (!modal.sending) send.textContent = modal.selected.size ? `发送 (${modal.selected.size})` : '发送';
 }
 
-function createModal(uid, bindingOnly) {
+function createModal(uid) {
   const host = createElement('div', '');
   host.id = 'bili-plus-whisper-dialog';
   const root = host.attachShadow({ mode: 'closed' });
   const style = createElement('style', '', shareStyles);
   const overlay = createElement('div', 'overlay');
-  overlay.toggleAttribute('data-binding-only', bindingOnly);
   overlay.innerHTML = `
     <section class="popup" role="dialog" aria-modal="true" aria-labelledby="bws-title">
       <header class="header">
         <button type="button" class="header-back" id="bws-back">← 返回</button>
-        <span class="header-title" id="bws-title">${bindingOnly ? '绑定视频卡片' : '私信分享'}</span>
+        <span class="header-title" id="bws-title">私信分享</span>
         <button type="button" class="header-close" id="bws-close" aria-label="关闭">×</button>
       </header>
       <div class="search-bar" id="bws-searchbar">
@@ -115,7 +113,7 @@ function createModal(uid, bindingOnly) {
   root.append(style, overlay);
   const get = (id) => root.getElementById(id);
   const modal = {
-    uid, url: location.href, bindingOnly, host, dialog: overlay.firstElementChild,
+    uid, url: location.href, host, dialog: overlay.firstElementChild,
     list: get('bws-list'), back: get('bws-back'), searchbar: get('bws-searchbar'), search: get('bws-search'),
     message: get('bws-message'), send: get('bws-send'), mode: get('bws-cardmode'), rebind: get('bws-rebind'),
     binding: get('bws-binding'), hint: get('bws-bind-hint'), qrBox: get('bws-qr'),
@@ -158,10 +156,7 @@ function createModal(uid, bindingOnly) {
     cancelAutoClose(modal);
     void changeMode(modal, modal.mode.checked);
   };
-  get('bws-bind-back').onclick = () => {
-    if (modal.bindingOnly) closeModal(modal);
-    else cancelBinding(modal);
-  };
+  get('bws-bind-back').onclick = () => cancelBinding(modal);
   modal.search.oninput = () => {
     cancelAutoClose(modal);
     clearTimeout(modal.searchTimer);
@@ -423,23 +418,13 @@ async function runBinding(modal, flow) {
       });
       if (!active()) return;
       cancelBinding(modal);
-      if (modal.bindingOnly) {
-        closeModal(modal);
-        pageToast(flow.enableMode ? '已绑定并开启视频卡片模式' : '视频卡片已绑定');
-      } else {
-        showToast(modal, flow.enableMode ? '已绑定并开启视频卡片模式' : '视频卡片已绑定');
-      }
+      showToast(modal, flow.enableMode ? '已绑定并开启视频卡片模式' : '视频卡片已绑定');
       return;
     }
   } catch (error) {
     if (!active()) return;
     cancelBinding(modal);
-    if (modal.bindingOnly) {
-      modal.binding.classList.add('open');
-      modal.hint.textContent = error.message;
-    } else {
-      showToast(modal, error.message);
-    }
+    showToast(modal, error.message);
   }
 }
 
@@ -580,7 +565,7 @@ async function openShare() {
   }
   if (activeModal && ensureCurrent(activeModal)) return;
   closeModal();
-  const modal = createModal(auth.uid, false);
+  const modal = createModal(auth.uid);
   modal.loading = true;
   renderCardControls(modal);
   try {
@@ -648,62 +633,22 @@ function observeVideoPages() {
   refresh();
 }
 
-function toPopupStatus(state, loggedIn = true) {
-  return { loggedIn, cardMode: Boolean(state?.cardMode), bound: Boolean(state?.bound) };
-}
-
-async function handlePopup(type, payload) {
-  const auth = getAuth();
-  if (!auth) {
-    if (type === 'share.popupStatus') return toPopupStatus(null, false);
-    throw new Error('请先登录 B 站');
-  }
-  const config = await settings;
-  if (!config.shareEnabled || !getVideoId()) throw new Error('请启用私信分享并刷新 B 站视频页');
-  let state = await request('share.state', { uid: auth.uid });
-  if (type === 'share.popupStatus') return toPopupStatus(state);
-  if (getAuth()?.uid !== auth.uid || !getVideoId()) throw new Error('页面或登录账号已切换');
-  const modal = activeModal && ensureCurrent(activeModal) ? activeModal : null;
-  if (modal?.sending) throw new Error('请等待当前分享发送完成');
-  if (type === 'share.popupSetMode') {
-    const enabled = payload?.enabled === true;
-    if (!enabled || state.bound) {
-      if (modal?.qr) cancelBinding(modal);
-      state = await request('share.setCardMode', { uid: auth.uid, enabled });
-      if (modal && ensureCurrent(modal)) {
-        modal.state = state;
-        renderCardControls(modal);
-      }
-      return toPopupStatus(state);
-    }
-  }
-  if (!modal) closeModal();
-  const dialog = modal || createModal(auth.uid, true);
-  dialog.state = state;
-  startBinding(dialog, type === 'share.popupSetMode');
-  return toPopupStatus(state);
-}
-
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id || message?.channel !== CHANNEL) return false;
-  let task;
-  if (message.type === 'share.tvRequest') {
-    if (sender.url !== chrome.runtime.getURL('background.js')) return false;
-    if (!getVideoId()) {
-      sendResponse({ ok: false, error: '扫码流程已结束。' });
-      return false;
+  if (message.type !== 'share.stateUpdated') return false;
+  const modal = activeModal && ensureCurrent(activeModal) ? activeModal : null;
+  if (modal && !modal.sending) {
+    if (typeof message.payload?.bound === 'boolean') {
+      modal.state.bound = message.payload.bound;
+      if (modal.state.bound && modal.qr) cancelBinding(modal);
     }
-    task = requestTvLogin(message.payload);
-  } else if (POPUP_TYPES.has(message.type)) {
-    task = handlePopup(message.type, message.payload);
-  } else {
-    return false;
+    if (typeof message.payload?.cardMode === 'boolean') {
+      modal.state.cardMode = message.payload.cardMode;
+    }
+    renderCardControls(modal);
   }
-  void task.then(
-    (data) => sendResponse({ ok: true, data }),
-    (error) => sendResponse({ ok: false, error: error.message }),
-  );
-  return true;
+  sendResponse({ ok: true, data: null });
+  return false;
 });
 
 void settings.then((config) => {

@@ -147,7 +147,7 @@ test('分享重试仅发送给明确失败的联系人并保留成功记录', as
 test('扩展弹窗支持扫码与切换卡片模式，卡片发送附言并可回退为文本', async (t) => {
   const extension = await launchExtension(t);
   if (!extension) return;
-  const { context, worker } = extension;
+  const { context, worker, extensionId } = extension;
   await context.addCookies([
     { name: 'DedeUserID', value: '1001', url: videoUrl },
     { name: 'bili_jct', value: 'test-csrf', url: videoUrl },
@@ -182,77 +182,77 @@ test('扩展弹窗支持扫码与切换卡片模式，卡片发送附言并可�
       json: { code: 0, data },
     });
   });
-  let confirmQr = false;
-  const tvRequests = [];
-  await context.route('https://passport.bilibili.com/**', async (route) => {
-    const request = route.request();
-    const path = new URL(request.url()).pathname;
-    const headers = await request.allHeaders();
-    tvRequests.push({ path, origin: headers.origin, cookie: headers.cookie, method: request.method() });
-    const form = new URLSearchParams(request.postData());
-    const action = path.split('/').at(-1);
-    assert.match(form.get('sign'), /^[0-9a-f]{32}$/);
-    let json;
-    if (action === 'auth_code') {
-      json = { code: 0, data: { auth_code: 'demo', url: 'https://bilibili.com/demo-qr' } };
-    } else if (action === 'poll') {
-      assert.equal(form.get('auth_code'), 'demo');
-      json = confirmQr ? { code: 0, data: { mid: 1001, access_token: 'fake-token' } } : { code: -4 };
-    } else {
-      assert.fail(`Unexpected Passport request ${path}`);
-    }
-    return route.fulfill({
-      headers: { 'access-control-allow-origin': 'https://www.bilibili.com' },
-      json,
-    });
-  });
+  const page = await context.newPage();
   await worker.evaluate(() => {
     globalThis.shareCardStatus = '0';
+    globalThis.confirmQr = false;
+    globalThis.tvRequests = [];
     const fetchOriginal = fetch;
     globalThis.fetch = async (target, ...args) => {
       const url = new URL(target);
+      if (url.hostname === 'api.bilibili.com' && url.pathname === '/x/web-interface/nav') {
+        return Response.json({ code: 0, data: { isLogin: true, mid: 1001, uname: '测试账号' } });
+      }
+      if (url.hostname === 'passport.bilibili.com') {
+        const body = args[0]?.body instanceof URLSearchParams ? args[0].body.toString() : String(args[0]?.body || '');
+        const form = new URLSearchParams(body);
+        const action = url.pathname.split('/').at(-1);
+        globalThis.tvRequests.push({
+          path: url.pathname,
+          method: args[0]?.method,
+          credentials: args[0]?.credentials,
+          sign: form.get('sign'),
+          authCode: form.get('auth_code'),
+        });
+        if (action === 'auth_code') {
+          return Response.json({ code: 0, data: { auth_code: 'demo', url: 'https://bilibili.com/demo-qr' } });
+        }
+        return Response.json(
+          globalThis.confirmQr ? { code: 0, data: { mid: 1001, access_token: 'fake-token' } } : { code: -4 },
+        );
+      }
       if (url.hostname === 'grpc.biliapi.net') {
         globalThis.shareCardPayload = new TextDecoder().decode(args[0].body);
         return new Response('', { headers: { 'bili-status-code': globalThis.shareCardStatus } });
       }
-      if (url.hostname === 'passport.bilibili.com') throw new Error('Passport 需从 B 站视频页请求');
       return fetchOriginal(target, ...args);
     };
   });
-  const page = await context.newPage();
+
+  // 在扩展弹窗中直接完成扫码绑定与切换卡片模式（不依赖当前是否打开视频页）
+  const popup = await context.newPage();
+  await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+  await popup.locator('#auth-trigger[data-state="unbound"]').waitFor();
+
+  await popup.locator('#card-mode').check();
+  await popup.locator('#card-qr-box canvas').waitFor();
+  await popup.locator('#card-qr-cancel').click();
+  await popup.locator('#card-qr-panel').waitFor({ state: 'hidden' });
+  assert.match(await popup.locator('#card-state-text').textContent(), /测试账号 · 未绑定/);
+
+  await popup.locator('#card-bind').click();
+  await popup.locator('#card-qr-box canvas').waitFor();
+  await worker.evaluate(() => { globalThis.confirmQr = true; });
+  await popup.locator('#card-qr-panel').waitFor({ state: 'hidden', timeout: 5000 });
+  assert.match(await popup.locator('#card-state-text').textContent(), /测试账号 · 已绑定/);
+  await popup.locator('#auth-back').click();
+  await popup.locator('#card-mode').check();
+  await popup.locator('#feedback').filter({ hasText: '已开启视频卡片发送' }).waitFor();
+
+  const tvRequests = await worker.evaluate(() => globalThis.tvRequests);
+  assert.equal(tvRequests.filter(({ path }) => path.endsWith('/auth_code')).length, 2);
+  assert.ok(tvRequests.some(({ path }) => path.endsWith('/poll')));
+  for (const { path, credentials, method, sign } of tvRequests) {
+    assert.match(path, /^\/x\/passport-tv-login\/qrcode\/(auth_code|poll)$/);
+    assert.match(sign, /^[0-9a-f]{32}$/);
+    assert.equal(method, 'POST');
+    assert.equal(credentials, 'omit');
+  }
+  await popup.close();
+
   await page.goto(videoUrl);
   await page.locator(entry).waitFor();
   const cdp = await context.newCDPSession(page);
-  const sendPopup = (type, payload) => worker.evaluate(async ({ type, payload, videoUrl }) => {
-    const [tab] = await chrome.tabs.query({ url: videoUrl });
-    const response = await chrome.tabs.sendMessage(tab.id, { channel: 'bili-plus', type, payload });
-    if (!response?.ok) throw new Error(response?.error || '设置面板消息未获响应');
-    return response.data;
-  }, { type, payload, videoUrl });
-
-  const unbound = { loggedIn: true, cardMode: false, bound: false };
-  assert.deepEqual(await sendPopup('share.popupSetMode', { enabled: true }), unbound);
-  await waitForShare(cdp, '#bws-qr canvas', '(canvas) => canvas?.width === 200');
-  await withShareRoot(cdp, '#bws-bind-back', '(button) => button.click()');
-  await page.locator(dialog).waitFor({ state: 'detached' });
-  assert.deepEqual(await sendPopup('share.popupStatus'), unbound);
-
-  await sendPopup('share.popupBind');
-  await waitForShare(cdp, '#bws-qr canvas', '(canvas) => canvas?.width === 200');
-  confirmQr = true;
-  await page.locator(dialog).waitFor({ state: 'detached', timeout: 5000 });
-  assert.deepEqual(await sendPopup('share.popupStatus'), { loggedIn: true, cardMode: false, bound: true });
-  assert.deepEqual(await sendPopup('share.popupSetMode', { enabled: true }), {
-    loggedIn: true, cardMode: true, bound: true,
-  });
-  assert.equal(tvRequests.filter(({ path }) => path.endsWith('/auth_code')).length, 2);
-  assert.ok(tvRequests.some(({ path }) => path.endsWith('/poll')));
-  for (const { path, origin, cookie, method } of tvRequests) {
-    assert.match(path, /^\/x\/passport-tv-login\/qrcode\/(auth_code|poll)$/);
-    assert.equal(origin, 'https://www.bilibili.com');
-    assert.equal(method, 'POST');
-    assert.equal(cookie, undefined);
-  }
 
   await page.locator(entry).click();
   await waitForShare(cdp, '[data-mids="201"]', '(item) => !!item');
