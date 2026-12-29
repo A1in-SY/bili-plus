@@ -71,8 +71,8 @@ test('评论区、视频详情页与专栏文章按与 App 一致的文案渲染
 
   const videoPage = await context.newPage();
   await videoPage.goto('https://www.bilibili.com/video/BV1QE1ZzLEP7/');
-  await videoPage.locator('[data-bili-plus-ip="video"]').waitFor();
-  assert.equal(await videoPage.locator('[data-bili-plus-ip="video"]').textContent(), 'IP属地：上海');
+  await videoPage.locator('[data-bili-plus-video-ip]').waitFor();
+  assert.equal(await videoPage.locator('[data-bili-plus-video-ip]').getAttribute('data-bili-plus-video-ip'), 'IP属地：上海');
   const commentIp = await videoPage.evaluate(() =>
     document.querySelector('bili-comment-action-buttons-renderer')?.shadowRoot
       ?.querySelector('[data-bili-plus-ip="comment"]')?.textContent || '',
@@ -81,8 +81,8 @@ test('评论区、视频详情页与专栏文章按与 App 一致的文案渲染
 
   const opusPage = await context.newPage();
   await opusPage.goto('https://www.bilibili.com/opus/123456');
-  await opusPage.locator('[data-bili-plus-ip="article"]').waitFor();
-  assert.equal(await opusPage.locator('[data-bili-plus-ip="article"]').textContent(), 'IP属地：广东');
+  await opusPage.locator('[data-bili-plus-article-ip]').waitFor();
+  assert.equal(await opusPage.locator('[data-bili-plus-article-ip]').getAttribute('data-bili-plus-article-ip'), 'IP属地：广东');
 
   // 通过弹窗关闭评论区 IP 后生效
   const popup = await context.newPage();
@@ -93,7 +93,7 @@ test('评论区、视频详情页与专栏文章按与 App 一致的文案渲染
   await popup.locator('#comment-ip-enabled').uncheck();
   await popup.locator('#feedback').filter({ hasText: '已保存' }).waitFor();
   await videoPage.reload();
-  await videoPage.locator('[data-bili-plus-ip="video"]').waitFor();
+  await videoPage.locator('[data-bili-plus-video-ip]').waitFor();
   const commentIpAfterOff = await videoPage.evaluate(() =>
     document.querySelector('bili-comment-action-buttons-renderer')?.shadowRoot
       ?.querySelector('[data-bili-plus-ip="comment"]')?.textContent || '',
@@ -106,7 +106,7 @@ test('评论区、视频详情页与专栏文章按与 App 一致的文案渲染
   await videoPage.reload();
   await videoPage.locator('.pubdate-ip-text').waitFor();
   await videoPage.waitForTimeout(400);
-  assert.equal(await videoPage.locator('[data-bili-plus-ip="video"]').count(), 0);
+  assert.equal(await videoPage.locator('[data-bili-plus-video-ip]').count(), 0);
 });
 
 test('个人主页未绑定 App 授权时完全静默，绑定后展示 IP 属地', async (t) => {

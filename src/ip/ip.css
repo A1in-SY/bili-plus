@@ -38,31 +38,27 @@
   font-size: 11.5px;
 }
 
-/* 视频详情页发布属地 */
-.bili-plus-video-ip {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
+/* 视频详情页发布属地（通过属性与伪元素挂载，避免在 Vue SSR 水合前插入子节点导致顶栏丢失） */
+[data-bili-plus-video-ip]::after {
+  content: attr(data-bili-plus-video-ip);
+  display: inline;
   margin-left: 12px;
   color: var(--text3, #9499a0);
   font-size: 13px;
   font-weight: 400;
   line-height: 18px;
   white-space: nowrap;
-  flex-shrink: 0;
-  user-select: text;
 }
 
-/* 专栏 / 新版图文专栏发布属地 */
-.bili-plus-article-ip {
-  display: inline-flex;
-  align-items: center;
+/* 专栏 / 新版图文专栏发布属地（同样避免破坏 SSR 水合） */
+[data-bili-plus-article-ip]::after {
+  content: attr(data-bili-plus-article-ip);
+  display: inline;
   margin-left: 10px;
   color: inherit;
   font-size: inherit;
   line-height: inherit;
   white-space: nowrap;
-  user-select: text;
 }
 
 /* 悬浮名片 IP 属地（Light DOM 形态：.bili-user-profile-view / .user-card-m-exp） */
@@ -91,8 +87,8 @@
   margin-top: 4px;
 }
 
-html.bili_dark .bili-plus-video-ip,
-html[data-dark='true'] .bili-plus-video-ip,
+html.bili_dark [data-bili-plus-video-ip]::after,
+html[data-dark='true'] [data-bili-plus-video-ip]::after,
 html.bili_dark .bili-plus-card-ip,
 html[data-dark='true'] .bili-plus-card-ip {
   color: var(--text3, #8f959e);

@@ -116,6 +116,14 @@ function removeNodes(selector) {
   document.querySelectorAll(selector).forEach((node) => node.remove());
 }
 
+function clearAttribute(name) {
+  document.querySelectorAll(`[${name}]`).forEach((node) => node.removeAttribute(name));
+}
+
+function isUnHydratedSsr(element) {
+  return Boolean(element?.closest?.('[data-server-rendered="true"]'));
+}
+
 function mountSpaceBadge() {
   if (!isSpaceIpOn() || !activeSpaceVmid || !activeSpaceLocation) {
     removeNodes('[data-bili-plus-ip="space"]');
@@ -124,7 +132,7 @@ function mountSpaceBadge() {
   const anchor = document.querySelector('.upinfo-detail__top')
     || document.querySelector('.h-basic > div:first-child')
     || document.querySelector('.h-basic');
-  if (!anchor) return;
+  if (!anchor || isUnHydratedSsr(anchor)) return;
 
   let badge = anchor.querySelector('[data-bili-plus-ip="space"]');
   if (!badge) {
@@ -184,30 +192,21 @@ function readCurrentVideoId() {
 
 function mountVideoIp() {
   if (!isContentIpOn() || !activeVideoKey || !activeVideoLocation) {
-    removeNodes('[data-bili-plus-ip="video"]');
+    clearAttribute('data-bili-plus-video-ip');
     return;
   }
-  const pubdateBox = document.querySelector('.video-info-detail-list .pubdate-ip')
-    || document.querySelector('.pubdate-ip');
-  const pubdateText = pubdateBox?.querySelector('.pubdate-ip-text');
-  const fallbackList = !pubdateBox ? document.querySelector('.video-info-detail-list') : null;
-  const container = pubdateBox || fallbackList;
-  if (!container) return;
+  const target = document.querySelector('.video-info-detail-list .pubdate-ip-text')
+    || document.querySelector('.pubdate-ip-text')
+    || document.querySelector('.video-info-detail-list .pubdate-ip')
+    || document.querySelector('.pubdate-ip')
+    || document.querySelector('.video-info-detail-list');
+  if (!target) return;
 
-  let badge = container.querySelector('[data-bili-plus-ip="video"]');
-  if (!badge) {
-    removeNodes('[data-bili-plus-ip="video"]');
-    badge = document.createElement('span');
-    badge.className = pubdateBox ? 'bili-plus-video-ip' : 'bili-plus-video-ip item';
-    badge.setAttribute('data-bili-plus-ip', 'video');
-    if (pubdateText) {
-      pubdateText.insertAdjacentElement('afterend', badge);
-    } else {
-      container.append(badge);
-    }
-  }
-  if (badge.textContent !== activeVideoLocation) {
-    badge.textContent = activeVideoLocation;
+  document.querySelectorAll('[data-bili-plus-video-ip]').forEach((node) => {
+    if (node !== target) node.removeAttribute('data-bili-plus-video-ip');
+  });
+  if (target.getAttribute('data-bili-plus-video-ip') !== activeVideoLocation) {
+    target.setAttribute('data-bili-plus-video-ip', activeVideoLocation);
   }
 }
 
@@ -216,7 +215,7 @@ async function refreshVideoIp() {
   if (!id || !isContentIpOn()) {
     activeVideoKey = '';
     activeVideoLocation = '';
-    removeNodes('[data-bili-plus-ip="video"]');
+    clearAttribute('data-bili-plus-video-ip');
     return;
   }
   const key = id.bvid ? `bvid:${id.bvid}` : `aid:${id.aid}`;
@@ -226,7 +225,7 @@ async function refreshVideoIp() {
   }
   activeVideoKey = key;
   activeVideoLocation = '';
-  removeNodes('[data-bili-plus-ip="video"]');
+  clearAttribute('data-bili-plus-video-ip');
 
   const seq = ++videoSeq;
   let ip = localVideoCache.get(key);
@@ -263,25 +262,19 @@ function readCurrentArticleCv() {
 
 function mountArticleIp() {
   if (!isContentIpOn() || !activeArticleCv || !activeArticleLocation) {
-    removeNodes('[data-bili-plus-ip="article"]');
+    clearAttribute('data-bili-plus-article-ip');
     return;
   }
-  const opusPub = document.querySelector('.opus-module-author__pub');
-  const legacyPub = document.querySelector('.article-read-info')
-    || document.querySelector('.publish-text')?.parentElement;
-  const anchor = opusPub || legacyPub;
-  if (!anchor) return;
+  const target = document.querySelector('.opus-module-author__pub')
+    || document.querySelector('.publish-text')
+    || document.querySelector('.article-read-info');
+  if (!target) return;
 
-  let badge = anchor.querySelector('[data-bili-plus-ip="article"]');
-  if (!badge) {
-    removeNodes('[data-bili-plus-ip="article"]');
-    badge = document.createElement('span');
-    badge.className = 'bili-plus-article-ip';
-    badge.setAttribute('data-bili-plus-ip', 'article');
-    anchor.append(badge);
-  }
-  if (badge.textContent !== activeArticleLocation) {
-    badge.textContent = activeArticleLocation;
+  document.querySelectorAll('[data-bili-plus-article-ip]').forEach((node) => {
+    if (node !== target) node.removeAttribute('data-bili-plus-article-ip');
+  });
+  if (target.getAttribute('data-bili-plus-article-ip') !== activeArticleLocation) {
+    target.setAttribute('data-bili-plus-article-ip', activeArticleLocation);
   }
 }
 
@@ -290,7 +283,7 @@ async function refreshArticleIp() {
   if (!cv || !isContentIpOn()) {
     activeArticleCv = '';
     activeArticleLocation = '';
-    removeNodes('[data-bili-plus-ip="article"]');
+    clearAttribute('data-bili-plus-article-ip');
     return;
   }
   if (cv === activeArticleCv && activeArticleLocation) {
@@ -299,7 +292,7 @@ async function refreshArticleIp() {
   }
   activeArticleCv = cv;
   activeArticleLocation = '';
-  removeNodes('[data-bili-plus-ip="article"]');
+  clearAttribute('data-bili-plus-article-ip');
 
   const seq = ++articleSeq;
   let ip = localArticleCache.get(cv);
@@ -340,7 +333,7 @@ function findLightDomHoverCard() {
 }
 
 function mountLightDomCardIp(card, mid, location) {
-  if (!card?.isConnected || !location) return;
+  if (!card?.isConnected || !location || isUnHydratedSsr(card)) return;
   const link = card.querySelector('a[href*="space.bilibili.com/"]');
   const currentMid = link ? extractUidFromSpaceUrl(link.getAttribute('href') || '') : null;
   if (currentMid !== mid) return;
@@ -454,9 +447,9 @@ function startObservers() {
     const relevant = mutations.some((mutation) => {
       if (mutation.type === 'attributes') {
         const target = mutation.target;
-        return target instanceof Element
-          && !isOwnIpNode(target)
-          && Boolean(target.closest('.bili-user-profile, .bili-user-profile-view, .user-card-m-exp'));
+        if (!(target instanceof Element) || isOwnIpNode(target)) return false;
+        if (mutation.attributeName === 'data-server-rendered') return true;
+        return Boolean(target.closest('.bili-user-profile, .bili-user-profile-view, .user-card-m-exp'));
       }
       return [...mutation.addedNodes, ...mutation.removedNodes].some((node) => !isOwnIpNode(node));
     });
@@ -468,7 +461,7 @@ function startObservers() {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['style', 'class'],
+      attributeFilter: ['style', 'class', 'data-server-rendered'],
     });
   }
 
