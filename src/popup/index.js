@@ -10,9 +10,21 @@ const switches = {
   shareEnabled: byId('share-enabled'),
   lotteryResultEnabled: byId('lottery-result-enabled'),
   chargingContentEnabled: byId('charging-content-enabled'),
+  ipEnabled: byId('ip-enabled'),
+  commentIpEnabled: byId('comment-ip-enabled'),
+  spaceIpEnabled: byId('space-ip-enabled'),
+  hoverCardIpEnabled: byId('hover-card-ip-enabled'),
+  contentIpEnabled: byId('content-ip-enabled'),
 };
 
-const TABS = ['video', 'dynamic', 'im'];
+const TABS = ['general', 'video', 'dynamic', 'im'];
+const IP_SETTING_KEYS = new Set([
+  'ipEnabled',
+  'commentIpEnabled',
+  'spaceIpEnabled',
+  'hoverCardIpEnabled',
+  'contentIpEnabled',
+]);
 
 const versionBadge = byId('version');
 const feedback = byId('feedback');
@@ -24,6 +36,7 @@ const authBack = byId('auth-back');
 const tabButtons = Array.from(document.querySelectorAll('.tab-btn[data-tab]'));
 const tabPanels = Array.from(document.querySelectorAll('.tab-panel[data-panel]'));
 const shareSubpanel = byId('share-subpanel');
+const ipSubpanel = byId('ip-subpanel');
 const cardMode = byId('card-mode');
 const cardState = byId('card-state');
 const cardStateText = byId('card-state-text');
@@ -39,7 +52,7 @@ const sleep = (delay) => new Promise((resolve) => setTimeout(resolve, delay));
 
 let settings;
 let activeTab;
-let activeSection = 'video';
+let activeSection = 'general';
 let userPickedTab = false;
 let authViewOpen = false;
 let account = null; // null while loading; { loggedIn, uid, uname, bound, cardMode } | { error }
@@ -116,6 +129,20 @@ async function detectInitialTab() {
     if (!userPickedTab) setTab('im');
     return;
   }
+  if (
+    tabUrl.startsWith('https://www.bilibili.com/read/')
+    || tabUrl.startsWith('https://www.bilibili.com/bangumi/play/')
+    || tabUrl.startsWith('https://www.bilibili.com/cheese/play/')
+    || tabUrl.startsWith('https://www.bilibili.com/v/topic/detail')
+    || tabUrl.startsWith('https://www.bilibili.com/festival/')
+    || tabUrl.startsWith('https://www.bilibili.com/blackboard/')
+    || tabUrl.startsWith('https://www.bilibili.com/blackroom/ban/')
+    || tabUrl.startsWith('https://live.bilibili.com/')
+    || tabUrl.startsWith('https://manga.bilibili.com/detail/')
+  ) {
+    if (!userPickedTab) setTab('general');
+    return;
+  }
   const tabId = activeTab?.id;
   if (tabId == null || tabUrl.startsWith('chrome://') || tabUrl.startsWith('chrome-extension://')) {
     return;
@@ -133,14 +160,15 @@ async function detectInitialTab() {
 function showAccount() {
   const qrActive = Boolean(qrFlow);
   shareSubpanel.hidden = !settings?.shareEnabled;
+  ipSubpanel.hidden = !settings?.ipEnabled;
 
   if (!account) {
     authTrigger.dataset.state = 'loading';
     authPillLabel.textContent = '检测中…';
-    authTrigger.title = '正在检测视频卡片授权状态';
+    authTrigger.title = '正在检测 App 授权状态';
     cardState.dataset.state = 'loading';
     cardStateText.textContent = '正在检测 B 站登录态…';
-    cardDesc.textContent = '视频页分享与私信粘贴卡片共用';
+    cardDesc.textContent = '视频卡片发送与主页 IP 属地共用';
     cardBind.hidden = true;
     cardUnbind.hidden = true;
     cardMode.checked = false;
@@ -151,7 +179,7 @@ function showAccount() {
   if (account.error) {
     authTrigger.dataset.state = 'error';
     authPillLabel.textContent = '检测失败';
-    authTrigger.title = `视频卡片授权：${account.error}`;
+    authTrigger.title = `App 授权：${account.error}`;
     cardState.dataset.state = 'error';
     cardStateText.textContent = '登录态检测失败';
     cardDesc.textContent = account.error;
@@ -167,10 +195,10 @@ function showAccount() {
   if (!account.loggedIn) {
     authTrigger.dataset.state = 'logged-out';
     authPillLabel.textContent = '未登录';
-    authTrigger.title = '未登录 B 站，登录后可绑定视频卡片授权';
+    authTrigger.title = '未登录 B 站，登录后可绑定 App 授权';
     cardState.dataset.state = 'logged-out';
     cardStateText.textContent = '未登录 B 站';
-    cardDesc.textContent = '登录任意 B 站网页后，可扫码绑定视频卡片授权';
+    cardDesc.textContent = '登录任意 B 站网页后，可扫码绑定 App 授权';
     cardBind.textContent = '重新检测';
     cardBind.hidden = false;
     cardBind.disabled = busy;
@@ -184,11 +212,11 @@ function showAccount() {
   const bound = Boolean(account.bound);
   authTrigger.dataset.state = bound ? 'bound' : 'unbound';
   authPillLabel.textContent = bound ? '已绑定' : '未绑定';
-  authTrigger.title = `视频卡片授权：${label} · ${bound ? '已绑定' : '未绑定'}（点击管理）`;
+  authTrigger.title = `App 授权：${label} · ${bound ? '已绑定' : '未绑定'}（点击管理）`;
 
   cardState.dataset.state = bound ? 'bound' : 'unbound';
   cardStateText.textContent = bound ? `${label} · 已绑定` : `${label} · 未绑定`;
-  cardDesc.textContent = '视频页分享与私信粘贴卡片共用';
+  cardDesc.textContent = '视频卡片发送与主页 IP 属地共用';
   cardBind.textContent = bound ? '重新绑定' : '扫码绑定';
   cardBind.hidden = qrActive;
   cardBind.disabled = busy;
@@ -270,11 +298,12 @@ async function startQr({ enableMode = false, returnOnSuccess = false, hint } = {
       await Promise.all([
         notifyActiveTab('im.stateUpdated', { settings, bound: true }),
         notifyActiveTab('share.stateUpdated', { bound: true, cardMode: account.cardMode }),
+        notifyActiveTab('ip.stateUpdated', { settings, authChanged: true }),
       ]);
       if (returnOnSuccess && authViewOpen) {
         setAuthViewOpen(false);
       }
-      report(enableMode ? '已绑定并开启视频卡片发送' : '视频卡片授权已绑定', 'saved');
+      report(enableMode ? '已绑定并开启视频卡片发送' : 'App 授权已绑定', 'saved');
       return;
     }
   } catch (error) {
@@ -315,8 +344,9 @@ async function handleUnbindClick() {
     await Promise.all([
       notifyActiveTab('im.stateUpdated', { settings, bound: false }),
       notifyActiveTab('share.stateUpdated', { bound: false, cardMode: false }),
+      notifyActiveTab('ip.stateUpdated', { settings, authChanged: true }),
     ]);
-    report('已解除当前账号的视频卡片绑定', 'saved');
+    report('已解除当前账号的 App 授权绑定', 'saved');
   } catch (error) {
     report(error.message || '解绑失败，请重试', 'error');
   } finally {
@@ -359,11 +389,15 @@ async function updateSetting(event) {
   try {
     settings = await request('settings.set', { key, value: checked });
     let liveSynced = false;
+    let liveScope = '当前私信页';
     if (key === 'imImageEnabled' || key === 'imVideoCardEnabled') {
       liveSynced = await notifyActiveTab('im.stateUpdated', {
         settings,
         bound: account?.loggedIn ? account.bound : undefined,
       });
+    } else if (IP_SETTING_KEYS.has(key)) {
+      liveScope = '当前页面';
+      liveSynced = await notifyActiveTab('ip.stateUpdated', { settings });
     }
     if (key === 'imVideoCardEnabled' && checked && account?.loggedIn && !account.bound && !qrFlow) {
       report('已开启，请扫码绑定账号以发送视频卡片', 'saved');
@@ -375,7 +409,11 @@ async function updateSetting(event) {
       });
       return;
     }
-    report(liveSynced ? '已保存，当前私信页立即生效' : '已保存，刷新对应 B 站页面生效', 'saved');
+    if ((key === 'spaceIpEnabled' || key === 'hoverCardIpEnabled') && checked && account?.loggedIn && !account.bound) {
+      report('已保存，完成右上角 App 授权后将显示主页/名片 IP 属地', 'saved');
+      return;
+    }
+    report(liveSynced ? `已保存，${liveScope}立即生效` : '已保存，刷新对应 B 站页面生效', 'saved');
   } catch {
     report('保存失败，请重试', 'error');
   } finally {

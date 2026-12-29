@@ -10,6 +10,8 @@ await build({
     dynamic: 'src/dynamic/index.js',
     'dynamic-page': 'src/dynamic/page.js',
     im: 'src/im/index.js',
+    ip: 'src/ip/index.js',
+    'ip-page': 'src/ip/page.js',
     popup: 'src/popup/index.js',
     share: 'src/share/index.js',
     subtitle: 'src/subtitle/index.js',

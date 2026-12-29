@@ -6,6 +6,11 @@ export const DEFAULT_SETTINGS = Object.freeze({
   shareEnabled: true,
   lotteryResultEnabled: true,
   chargingContentEnabled: true,
+  ipEnabled: true,
+  commentIpEnabled: true,
+  spaceIpEnabled: true,
+  hoverCardIpEnabled: true,
+  contentIpEnabled: true,
 });
 
 const LEGACY_IM_KEYS = new Set(['imQuoteEnabled', 'imImageEnabled', 'imVideoCardEnabled']);

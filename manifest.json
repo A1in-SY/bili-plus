@@ -8,6 +8,7 @@
   "host_permissions": [
     "https://www.bilibili.com/*",
     "https://api.bilibili.com/*",
+    "https://app.bilibili.com/*",
     "https://passport.bilibili.com/*",
     "https://*.hdslb.com/*",
     "https://grpc.biliapi.net/*"
@@ -55,6 +56,48 @@
       "matches": ["https://t.bilibili.com/*", "https://space.bilibili.com/*", "https://www.bilibili.com/opus/*"],
       "js": ["dynamic.js"],
       "css": ["dynamic.css"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.bilibili.com/video/*",
+        "https://www.bilibili.com/list/*",
+        "https://www.bilibili.com/opus/*",
+        "https://www.bilibili.com/bangumi/play/*",
+        "https://www.bilibili.com/cheese/play/*",
+        "https://www.bilibili.com/read/*",
+        "https://www.bilibili.com/v/topic/detail*",
+        "https://www.bilibili.com/festival/*",
+        "https://www.bilibili.com/blackboard/*",
+        "https://www.bilibili.com/blackroom/ban/*",
+        "https://t.bilibili.com/*",
+        "https://space.bilibili.com/*",
+        "https://live.bilibili.com/*",
+        "https://manga.bilibili.com/detail/*"
+      ],
+      "js": ["ip-page.js"],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://www.bilibili.com/video/*",
+        "https://www.bilibili.com/list/*",
+        "https://www.bilibili.com/opus/*",
+        "https://www.bilibili.com/bangumi/play/*",
+        "https://www.bilibili.com/cheese/play/*",
+        "https://www.bilibili.com/read/*",
+        "https://www.bilibili.com/v/topic/detail*",
+        "https://www.bilibili.com/festival/*",
+        "https://www.bilibili.com/blackboard/*",
+        "https://www.bilibili.com/blackroom/ban/*",
+        "https://t.bilibili.com/*",
+        "https://space.bilibili.com/*",
+        "https://live.bilibili.com/*",
+        "https://manga.bilibili.com/detail/*"
+      ],
+      "js": ["ip.js"],
+      "css": ["ip.css"],
       "run_at": "document_idle"
     }
   ]

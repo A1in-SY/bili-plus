@@ -2,6 +2,7 @@ import { CHANNEL } from './shared/client.js';
 import { DEFAULT_SETTINGS, readSettings } from './shared/settings.js';
 import { pollTvLogin, sendCard, startTvLogin } from './share/card-service.js';
 import { buildShareParams, parseShareResult, SHARE_CLICK_URL } from './dynamic/share-content.js';
+import { createIpService } from './ip/service.js';
 import { readSubtitlePage } from './subtitle/page.js';
 
 const trustedStorage = chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
@@ -14,6 +15,18 @@ const qrFlows = new Map();
 const writeQueue = new Map();
 const settingsKey = 'settings';
 const shareHeaderRuleId = 1;
+const ipService = createIpService();
+const ipSpaceScopes = new Set(['video', 'list', 'dynamic', 'bili']);
+const ipArticleScopes = new Set(['dynamic', 'bili']);
+const biliExtraPrefixes = [
+  '/bangumi/play/',
+  '/cheese/play/',
+  '/read/',
+  '/v/topic/detail',
+  '/festival/',
+  '/blackboard/',
+  '/blackroom/ban/',
+];
 
 async function installShareHeaderRule() {
   try {
@@ -57,12 +70,16 @@ function scopeFor(sender) {
   if (sender.url === popupUrl) return 'popup';
   if (sender.frameId !== 0 || !sender.tab || !sender.documentId) return null;
   const url = urlOrNull(sender.url);
-  if (url?.origin === messageOrigin) return 'im';
-  if (url?.origin === 'https://t.bilibili.com' || url?.origin === 'https://space.bilibili.com') return 'dynamic';
-  if (url?.origin === 'https://www.bilibili.com' && url.pathname.startsWith('/opus/')) return 'dynamic';
-  if (url?.origin !== videoOrigin) return null;
+  if (!url) return null;
+  if (url.origin === messageOrigin) return 'im';
+  if (url.origin === 'https://t.bilibili.com' || url.origin === 'https://space.bilibili.com') return 'dynamic';
+  if (url.origin === 'https://live.bilibili.com') return 'bili';
+  if (url.origin === 'https://manga.bilibili.com' && url.pathname.startsWith('/detail/')) return 'bili';
+  if (url.origin !== videoOrigin) return null;
+  if (url.pathname.startsWith('/opus/')) return 'dynamic';
   if (url.pathname.startsWith('/video/')) return 'video';
   if (url.pathname.startsWith('/list/')) return 'list';
+  if (biliExtraPrefixes.some((prefix) => url.pathname.startsWith(prefix))) return 'bili';
   return null;
 }
 
@@ -161,6 +178,7 @@ async function setCardMode(uid, enabled) {
 async function unbindCard(uid) {
   return serializeWrite(shareKey(uid), async () => {
     await chrome.storage.local.remove(cardKey(uid));
+    ipService.clearSpaceCache();
     const { state } = await getAccount(uid);
     state.cardMode = false;
     await saveShareState(uid, state);
@@ -262,6 +280,7 @@ async function pollQr(uid, owner, sessionId) {
     return await serializeWrite(shareKey(uid), async () => {
       if (qrFlows.get(owner) !== flow) return { status: 'failed', error: '扫码流程已结束。' };
       await chrome.storage.local.set({ [cardKey(uid)]: binding });
+      ipService.clearSpaceCache();
       qrFlows.delete(owner);
       return { status: 'bound' };
     });
@@ -423,6 +442,33 @@ async function fetchChargingContent({ oid } = {}) {
   return task;
 }
 
+async function handleIp(type, payload, scope) {
+  switch (type) {
+    case 'ip.space': {
+      if (!ipSpaceScopes.has(scope)) throw new Error('当前页面无法访问该操作。');
+      if (!isUid(payload?.vmid)) throw new Error('目标用户 ID 无效。');
+      if (!isUid(payload?.uid)) return { location: '', status: 'unlogged' };
+      const { state, binding } = await getAccount(String(payload.uid));
+      if (!state.bound || !binding?.accessKey) return { location: '', status: 'unbound' };
+      return ipService.fetchSpaceIp(String(payload.vmid), binding);
+    }
+    case 'ip.video': {
+      if (scope !== 'video' && scope !== 'list') throw new Error('当前页面无法访问该操作。');
+      const bvid = typeof payload?.bvid === 'string' && /^BV[0-9A-Za-z]+$/.test(payload.bvid) ? payload.bvid : '';
+      const aid = isUid(payload?.aid) ? String(payload.aid) : '';
+      if (!bvid && !aid) throw new Error('视频 ID 无效。');
+      return ipService.fetchVideoIp({ bvid, aid });
+    }
+    case 'ip.article': {
+      if (!ipArticleScopes.has(scope)) throw new Error('当前页面无法访问该操作。');
+      if (!isUid(payload?.cv)) throw new Error('专栏 ID 无效。');
+      return ipService.fetchArticleIp(String(payload.cv));
+    }
+    default:
+      throw new Error('IP 查询操作无效。');
+  }
+}
+
 async function handleMessage({ type, payload }, sender) {
   const scope = scopeFor(sender);
   if (!scope) throw new Error('当前页面无法访问扩展操作。');
@@ -430,6 +476,7 @@ async function handleMessage({ type, payload }, sender) {
   if (type === 'settings.get') return readSettings();
   if (scope === 'popup' && type === 'settings.set') return setSetting(payload);
   if (scope === 'popup' && type.startsWith('card.')) return handlePopupCard(type, payload);
+  if (type.startsWith('ip.')) return handleIp(type, payload, scope);
   if (scope === 'video' || scope === 'list') {
     if (type === 'subtitle.page') return getSubtitlePage(payload, sender);
     if (type === 'subtitle.fetch') return fetchSubtitle(payload);

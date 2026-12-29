@@ -20,7 +20,7 @@
         </div>
       </div>
 
-      <button type="button" class="auth-pill" id="auth-trigger" data-state="loading" aria-expanded="false" aria-controls="auth-view" title="视频卡片授权">
+      <button type="button" class="auth-pill" id="auth-trigger" data-state="loading" aria-expanded="false" aria-controls="auth-view" title="App 授权">
         <span class="auth-pill-label" id="auth-pill-label">检测中…</span>
         <svg class="auth-pill-chevron" viewBox="0 0 12 12" fill="none" aria-hidden="true">
           <path d="M4.5 2.75L7.75 6L4.5 9.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
@@ -31,7 +31,15 @@
     <main>
       <div id="main-view">
         <nav class="tab-bar" role="tablist" aria-label="功能分组">
-          <button type="button" class="tab-btn" id="tab-video" role="tab" data-tab="video" aria-selected="true" aria-controls="panel-video">
+          <button type="button" class="tab-btn" id="tab-general" role="tab" data-tab="general" aria-selected="true" aria-controls="panel-general">
+            <svg class="tab-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.35"/>
+              <path d="M2.5 8H13.5M8 2.25C9.65 3.7 10.5 5.72 10.5 8C10.5 10.28 9.65 12.3 8 13.75C6.35 12.3 5.5 10.28 5.5 8C5.5 5.72 6.35 3.7 8 2.25Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/>
+            </svg>
+            <span>全站</span>
+          </button>
+
+          <button type="button" class="tab-btn" id="tab-video" role="tab" data-tab="video" aria-selected="false" aria-controls="panel-video" tabindex="-1">
             <svg class="tab-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <rect x="1.75" y="3" width="12.5" height="10" rx="2.5" stroke="currentColor" stroke-width="1.4"/>
               <path d="M6.75 6.1L10.1 8L6.75 9.9V6.1Z" fill="currentColor"/>
@@ -57,7 +65,55 @@
         </nav>
 
         <div class="tab-panels">
-          <section class="tab-panel" id="panel-video" role="tabpanel" aria-labelledby="tab-video" data-panel="video">
+          <section class="tab-panel" id="panel-general" role="tabpanel" aria-labelledby="tab-general" data-panel="general">
+            <div class="card">
+              <div class="item">
+                <label class="row" for="ip-enabled">
+                  <span class="copy">
+                    <span class="title">显示 IP 属地</span>
+                    <span class="desc">在网页端按场景展示 IP 属地，与 App 端一致</span>
+                  </span>
+                  <input type="checkbox" role="switch" id="ip-enabled" disabled>
+                </label>
+
+                <div class="subpanel" id="ip-subpanel" hidden>
+                  <label class="subrow" for="comment-ip-enabled">
+                    <span class="copy">
+                      <span class="title">评论区 IP 属地</span>
+                      <span class="desc">全站评论区显示，需登录网页端</span>
+                    </span>
+                    <input type="checkbox" role="switch" id="comment-ip-enabled" disabled>
+                  </label>
+
+                  <label class="subrow" for="space-ip-enabled">
+                    <span class="copy">
+                      <span class="title">个人主页 IP 属地</span>
+                      <span class="desc">用户空间顶部显示，需先完成 App 授权</span>
+                    </span>
+                    <input type="checkbox" role="switch" id="space-ip-enabled" disabled>
+                  </label>
+
+                  <label class="subrow" for="hover-card-ip-enabled">
+                    <span class="copy">
+                      <span class="title">悬浮名片 IP 属地</span>
+                      <span class="desc">悬停头像名片时按需查询，带防抖与缓存</span>
+                    </span>
+                    <input type="checkbox" role="switch" id="hover-card-ip-enabled" disabled>
+                  </label>
+
+                  <label class="subrow" for="content-ip-enabled">
+                    <span class="copy">
+                      <span class="title">视频与专栏发布属地</span>
+                      <span class="desc">视频详情页和专栏发布时间旁显示</span>
+                    </span>
+                    <input type="checkbox" role="switch" id="content-ip-enabled" disabled>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="tab-panel" id="panel-video" role="tabpanel" aria-labelledby="tab-video" data-panel="video" hidden>
             <div class="card">
               <div class="item">
                 <label class="row" for="share-enabled">
@@ -159,7 +215,7 @@
             </svg>
             <span>返回设置</span>
           </button>
-          <h2 class="subview-title" id="auth-title">视频卡片授权</h2>
+          <h2 class="subview-title" id="auth-title">App 授权</h2>
         </div>
 
         <div class="card">
@@ -168,7 +224,7 @@
               <span class="bind-status auth-status" id="card-state" data-state="loading">
                 <span class="auth-status-text" id="card-state-text">正在检测 B 站登录态…</span>
               </span>
-              <span class="desc" id="card-desc">视频页分享与私信粘贴卡片共用</span>
+              <span class="desc" id="card-desc">视频卡片发送与主页 IP 属地共用</span>
             </span>
             <div class="auth-actions">
               <button type="button" class="ghost-btn" id="card-unbind" hidden>解绑</button>

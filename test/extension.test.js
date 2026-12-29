@@ -31,6 +31,7 @@ test('工具栏设置保存后可重开读取，各功能开关独立', async (t
   const url = `chrome-extension://${extensionId}/popup.html`;
   await popup.goto(url);
   for (const [tab, ids] of [
+    ['general', ['ip-enabled', 'comment-ip-enabled', 'space-ip-enabled', 'hover-card-ip-enabled', 'content-ip-enabled']],
     ['video', ['share-enabled', 'subtitle-enabled']],
     ['dynamic', ['charging-content-enabled', 'lottery-result-enabled']],
     ['im', ['im-quote-enabled', 'im-image-enabled', 'im-video-card-enabled']],
@@ -52,6 +53,12 @@ test('工具栏设置保存后可重开读取，各功能开关独立', async (t
   assert.equal(await popup.locator('#im-quote-enabled').isChecked(), true);
   assert.equal(await popup.locator('#im-image-enabled').isChecked(), true);
   assert.equal(await popup.locator('#im-video-card-enabled').isChecked(), true);
+  await popup.locator('#tab-general').click();
+  assert.equal(await popup.locator('#ip-enabled').isChecked(), true);
+  assert.equal(await popup.locator('#comment-ip-enabled').isChecked(), true);
+  assert.equal(await popup.locator('#space-ip-enabled').isChecked(), true);
+  assert.equal(await popup.locator('#hover-card-ip-enabled').isChecked(), true);
+  assert.equal(await popup.locator('#content-ip-enabled').isChecked(), true);
 });
 
 test('后台限制特权请求，按账号绑定和存储，并区分卡片失败与状态未知', async (t) => {
